@@ -452,4 +452,93 @@ describe("workflows builtin panel effective grants modal", () => {
     expect(html).not.toMatch(/\.wf-steps-summary\s*\{[^}]*min\(/);
     expect(html).toMatch(/\.wf-steps-summary\s*\{[^}]*max-width:\s*186px;/);
   });
+
+  it("renders a read-only workflow graph, opens node details, and exposes every fixed scenario", async () => {
+    const route = mountWorkflowsRoute((body) => {
+      const member = body.memberPath[0]?.member;
+      if (member === "catalog") {
+        return Response.json({
+          status: "ready",
+          value: { rows: [workflowRow("wf-graph", "Employee review")], total: 1 },
+        });
+      }
+      if (member === "graphSource") {
+        return Response.json({
+          status: "ready",
+          value: {
+            primaryKey: "wf-graph",
+            label: "Employee review",
+            fields: {
+              graph: {
+                kind: "json",
+                value: {
+                  schema: "ontomato.workflow.v2",
+                  startNode: "employee-check",
+                  nodes: [
+                    {
+                      id: "employee-check",
+                      name: "员工核对",
+                      kind: "task",
+                      performer: "human",
+                      capability: "action:check",
+                      actor: {
+                        expansion: { kind: "items", source: "items" },
+                        multiplicity: "perUnit",
+                        eligible: { kind: "itemOwner" },
+                        dispatch: "assign",
+                      },
+                      completionPolicy: "all",
+                    },
+                    {
+                      id: "hr-review",
+                      name: "HR 验收",
+                      kind: "task",
+                      performer: "human",
+                      capability: "action:review",
+                      completionPolicy: "all",
+                    },
+                  ],
+                  transitions: [{ from: "employee-check", to: "hr-review", outcome: "completed" }],
+                },
+              },
+            },
+          },
+        });
+      }
+      return Response.json({ status: "empty" });
+    });
+
+    const root = await route.open();
+    const view = await vi.waitFor(() => {
+      const button = root.querySelector<HTMLButtonElement>('[data-local-action="view"]');
+      expect(button).not.toBeNull();
+      return button!;
+    });
+    expect(root.querySelector('[data-action="new-workflow"]')).toBeNull();
+    view.click();
+
+    const graph = await vi.waitFor(() => {
+      const element = document.body.querySelector<HTMLElement>("[data-workflow-graph]");
+      expect(element).not.toBeNull();
+      expect(element!.textContent).toContain("2 nodes");
+      return element!;
+    });
+    const node = await vi.waitFor(() => {
+      const element = graph.querySelector<HTMLElement>('[data-node-id="employee-check"]');
+      expect(element).not.toBeNull();
+      return element!;
+    });
+    node.click();
+    await vi.waitFor(() => {
+      expect(document.body.querySelector("[data-workflow-node-detail]")).not.toBeNull();
+    });
+    expect(document.body.querySelector("[data-workflow-node-detail]")?.textContent).toContain("perUnit");
+
+    const scenariosTab = [...root.querySelectorAll<HTMLElement>(".el-tabs__item")]
+      .find(item => item.textContent?.trim() === "Test scenarios");
+    expect(scenariosTab).toBeDefined();
+    scenariosTab!.click();
+    await vi.waitFor(() => expect(root.querySelector("[data-workflow-scenarios]")).not.toBeNull());
+    expect(root.querySelectorAll("[data-scenario-id]")).toHaveLength(24);
+  });
 });

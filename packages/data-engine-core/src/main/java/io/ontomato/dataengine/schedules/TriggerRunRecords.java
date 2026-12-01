@@ -66,9 +66,7 @@ final class TriggerRunRecords {
   private ObjectNode row(JsonNode run, boolean focused) {
     var snapshot = run.get("snapshot");
     var status = run.get("status").asText();
-    var statusKey = "completed".equals(status) && "workflow".equals(snapshot.get("targetKind").asText())
-        ? "workflowStarted" : status;
-    var statusLabel = text("runStatus." + statusKey);
+    var statusLabel = text("runStatus." + status);
     var trigger = run.get("trigger").asText();
     var triggerLabel = text("trigger." + trigger);
     var path = run.path("resultLink").path("path").asText("");
@@ -90,7 +88,7 @@ final class TriggerRunRecords {
     var tones = object("status", switch (status) {
       case "completed" -> "success";
       case "failed" -> "danger";
-      case "skipped" -> "warning";
+      case "skipped", "cancelled" -> "warning";
       default -> "info";
     });
     var error = run.get("error");

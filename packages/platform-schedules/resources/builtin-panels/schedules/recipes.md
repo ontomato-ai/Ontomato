@@ -2,6 +2,8 @@
 
 这一页是平台侧栏（`/schedules`）与本体管理器能力层（`/ontology/assets/triggers`）共用的「任务触发」面板，列出当前读者在域内有权查看的任务触发（`platform:Trigger`），覆盖动作、流程、智能体、运维诊断与知识治理五类目标。
 
+当前维护页是严格只读的：不显示新建、编辑、发布、启停、立即运行或删除入口，也不把写操作作为页面动作推荐。嵌入式 Agent 工作区的 `workspace=agent` 表单流程不属于维护页，仍保留原能力。
+
 ## 页面上有什么
 
 - `appFilter.counts`：按目标类型分组的数量（`platform:Trigger.counts`，`by: "targetKind"`：全部、应用、动作、流程）。
@@ -14,7 +16,8 @@
   - `detailHeader.record` / `detailSummary.record` / `detailPause.record`：触发记录（`platform:Trigger.record`），并在 `outputs` 上提供 `revision`、`definitionStatus`、`targetKind`、`enabled`、`paused`、`pauseCode`、`latestResultPath`、`isRunning`。
   - `history.rows`：运行记录分页列表（`platform:Trigger.runRecords`，新到旧，`cursor` 取上一页的 `nextCursor`），每条区分 `executorId`（实际执行人）、`version`（运行版本）、`workflowRunId`（工作流运行 ID），且工作流启动成功显示「已启动流程」而非「完成」。有结果链接时，`resultLink` 是 `{ kind: "json", value: <resultLink> }` 形式的结构化结果链接；有结果对象时，`resultObject` 是 `{ kind: "reference", className, primaryKey, label }`。单条运行历史和 focus 嵌套详情的打开规则同 `chatPath`。
 - 状态 `runId`：定位到一条运行。`focus` 是嵌套面板 `builtin-product-scheduled-task-run-detail`，`runDetail` 是该运行的详细摘要（`platform:Trigger.runRecord`）。
-- 状态 `compose`：`"new"` 打开新建表单（`newForm`），`"edit"` 打开选中触发的编辑表单（`editForm`）。
+- 状态 `compose`：仅在嵌入式 Agent 工作区使用；`"new"` / `"edit"` 打开工作区表单，维护页会忽略它并保持只读。
+- 状态 `tab`：`"triggers"` 查看触发列表，`"scenarios"` 查看 9 个固定测试场景；`selectedScenario` 打开场景详情。
 
 打开某个状态的地址：使用扁平具名参数，例如 `/schedules?app=workflow`、`/schedules?selectedTask=<触发ID>`，或加 `&runId=<运行ID>` 打开某条运行；在本体管理器入口同理位于 `/ontology/assets/triggers`。
 
@@ -23,6 +26,8 @@
 先读 `tasks.rows`；问到某条触发的详细配置、版本、审阅人、执行人、共同作者或最近运行记录时，读选中触发的 `detailSummary.record` / `editForm.form` 和 `history.rows`，不要猜。
 
 ## 新建与编辑任务触发
+
+以下流程只适用于嵌入式 Agent 工作区，不适用于 `/schedules` 或 `/ontology/assets/triggers` 维护页。
 
 **编辑**：用 `present` 设置 `selectedTask` 为 `{ className: "platform:Trigger", primaryKey: "<触发ID>" }` 且 `compose: "edit"` 打开表单。读 `editForm.form` 确认字段，再用 `fill_form({ member: "editForm", values })` 填写。`task` 下是标题、说明、目标类别（`targetKind`）、目标（`appId` 或 `targetId`）、原生目标参数（`capabilityContent`）、到点执行人（`executorId`）、共同作者（`coauthorIds`）、频率、时区和通知邮箱；应用能力自己的参数在根上。
 
@@ -33,6 +38,8 @@
 填好后留在页面上供用户核对。用户要求保存时，新建用 `page_action({ operation: "newForm.create" })`，编辑用 `page_action({ operation: "editForm.save" })`，默认在对话中确认。修订号冲突时请用户在表单里点“载入最新”核对后再保存。
 
 ## 执行操作（走确认）
+
+维护页不提供这些操作；后台接口和操作声明仍存在，供后续明确的写界面或其他入口使用。
 
 对选中任务触发调用已声明的操作，等用户确认：
 

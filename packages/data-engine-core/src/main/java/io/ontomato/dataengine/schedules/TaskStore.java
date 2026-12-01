@@ -53,6 +53,7 @@ public class TaskStore {
   }
 
   public record Failure(String code, String message) {}
+  record QueueCandidate(UUID id, String taskId, String orderingKey, int maxConcurrency) {}
 
   public record Snapshot(
       String domainId, String creatorId, TaskDefinition definition, JsonNode summary,
@@ -60,7 +61,9 @@ public class TaskStore {
     JsonNode wire(boolean owner) {
       return object(
           "title", owner ? definition.title() : "Historical execution", "description", owner ? definition.description() : null,
-          "appId", definition.appId(), "targetKind", definition.targetKind(), "targetId", owner ? definition.targetId() : null,
+        "mode", definition.mode(), "source", definition.source(), "appId", definition.appId(),
+        "targetKind", definition.targetKind(), "targetId", owner ? definition.targetId() : null,
+          "activation", definition.activation(),
           "content", owner ? definition.content() : object(), "formRevision", owner ? definition.formRevision() : null,
           "frequency", definition.frequency(), "creatorId", creatorId, "domainId", domainId, "executorId", executorId, "version", version,
           "summary", owner ? summary : array(), "timeZone", definition.timeZone(), "notifyEmail", owner ? definition.notifyEmail() : null,
@@ -242,8 +245,68 @@ public class TaskStore {
   }
 
   public UUID active(String id) {
-    return db.queryForList("SELECT id FROM trigger_run WHERE task_id=? AND status='running'", UUID.class, id)
+    return db.queryForList("SELECT id FROM trigger_run WHERE task_id=? AND status IN ('queued','running') ORDER BY started_at,id", UUID.class, id)
         .stream().findFirst().orElse(null);
+  }
+
+  List<QueueCandidate> queued() {
+    return db.query("""
+        SELECT q.id,q.task_id,q.ordering_key,q.definition_snapshot
+          FROM trigger_run q
+          JOIN trigger_def t ON t.id=q.task_id
+         WHERE q.status='queued' AND t.status='PUBLISHED' AND t.enabled
+           AND t.pause_code IS NULL
+         ORDER BY q.started_at,q.id FOR UPDATE OF q SKIP LOCKED
+        """, (row, index) -> {
+      Snapshot snapshot;
+      try {
+        snapshot = JSON.treeToValue(json(row, "definition_snapshot"), Snapshot.class);
+      } catch (JsonProcessingException error) {
+        throw new SQLException("Invalid queued execution snapshot", error);
+      }
+      Integer configured = snapshot.definition().source().maxConcurrency();
+      return new QueueCandidate(row.getObject("id", UUID.class), row.getString("task_id"),
+          row.getString("ordering_key"), configured == null ? 1 : configured);
+    });
+  }
+
+  void lockQueuedTriggers() {
+    db.queryForList("""
+        SELECT t.id FROM trigger_def t
+        WHERE t.status='PUBLISHED' AND t.enabled AND t.pause_code IS NULL
+          AND t.id IN (SELECT q.task_id FROM trigger_run q WHERE q.status='queued')
+        ORDER BY id FOR UPDATE
+        """, String.class);
+  }
+
+  Map<String, Integer> runningCounts() {
+    return db.query("""
+        SELECT task_id,count(*)::integer AS running FROM trigger_run
+        WHERE status='running' GROUP BY task_id
+        """, rows -> {
+      var counts = new HashMap<String, Integer>();
+      while (rows.next()) counts.put(rows.getString("task_id"), rows.getInt("running"));
+      return counts;
+    });
+  }
+
+  Set<String> runningOrderingKeys() {
+    return Set.copyOf(db.queryForList("""
+        SELECT task_id || ':' || ordering_key FROM trigger_run
+        WHERE status='running' AND ordering_key IS NOT NULL
+        """, String.class));
+  }
+
+  boolean promote(UUID id) {
+    return db.update("UPDATE trigger_run SET status='running' WHERE id=? AND status='queued'", id) == 1;
+  }
+
+  boolean cancel(UUID id, String reason) {
+    return db.update("""
+        UPDATE trigger_run
+           SET status='cancelled',error_code='cancelled',error_message=?,finished_at=now()
+         WHERE id=? AND status IN ('queued','running')
+        """, reason, id) == 1;
   }
 
   record RunViews(String id, UUID active, UUID latestResult, JsonNode link, Run lastRun) {}
@@ -266,7 +329,8 @@ public class TaskStore {
     return new NamedParameterJdbcTemplate(db).query("""
         SELECT t.id AS definition_id, active.id AS active_id, result.id AS result_id, result.result_link AS owner_link, last_run.*
         FROM trigger_def t
-        LEFT JOIN trigger_run active ON active.task_id=t.id AND active.status='running'
+        LEFT JOIN LATERAL (SELECT id FROM trigger_run WHERE task_id=t.id AND status IN ('queued','running')
+          ORDER BY started_at,id LIMIT 1) active ON true
         LEFT JOIN LATERAL (SELECT * %s) last_run ON true
         LEFT JOIN LATERAL (SELECT id,result_link FROM trigger_run WHERE task_id=t.id AND result_link IS NOT NULL
           AND definition_snapshot->>'domainId'=t.domain_id AND definition_snapshot->>'executorId'=:member
@@ -277,15 +341,29 @@ public class TaskStore {
         row.getString("id") == null ? null : mapRun(row, index)));
   }
 
-  private static String snapshot(Trigger task, String executor) {
-    return JSON.valueToTree(new Snapshot(task.domain(), task.creator(), task.definition(), task.summary(),
+  private static String snapshot(Trigger task, String executor, TaskDefinition definition) {
+    return JSON.valueToTree(new Snapshot(task.domain(), task.creator(), definition, task.summary(),
         task.locale(), task.revision(), executor, task.version(), task.notifyEmailSetBy())).toString();
   }
 
   public Run admit(Trigger task, String executor, UUID id, String trigger, Instant scheduledAt) {
+    return admit(task, executor, id, trigger, scheduledAt, task.definition());
+  }
+
+  public Run admit(Trigger task, String executor, UUID id, String trigger, Instant scheduledAt,
+      TaskDefinition definition) {
     int rows = db.update("""
         INSERT INTO trigger_run(id,task_id,definition_snapshot,trigger,scheduled_at) VALUES(?,?,?::jsonb,?,?) ON CONFLICT DO NOTHING
-        """, id, task.id(), snapshot(task, executor), trigger, timestamp(scheduledAt));
+        """, id, task.id(), snapshot(task, executor, definition), trigger, timestamp(scheduledAt));
+    return rows == 1 ? run(id) : null;
+  }
+
+  public Run admitEvent(Trigger task, String executor, UUID id, String trigger,
+      TaskDefinition definition, String orderingKey) {
+    int rows = db.update("""
+        INSERT INTO trigger_run(id,task_id,definition_snapshot,trigger,status,ordering_key)
+        VALUES(?,?,?::jsonb,?,'queued',?) ON CONFLICT DO NOTHING
+        """, id, task.id(), snapshot(task, executor, definition), trigger, orderingKey);
     return rows == 1 ? run(id) : null;
   }
 
@@ -293,7 +371,7 @@ public class TaskStore {
     db.update("""
         INSERT INTO trigger_run(id,task_id,definition_snapshot,trigger,status,scheduled_at,finished_at,error_code,error_message)
         VALUES(?,?,?::jsonb,'schedule','skipped',?,now(),'prior_run_active','The previous execution is still running')
-        """, UUID.randomUUID(), task.id(), snapshot(task, task.executor()), timestamp(scheduledAt));
+        """, UUID.randomUUID(), task.id(), snapshot(task, task.executor(), task.definition()), timestamp(scheduledAt));
   }
 
   public static UUID session(UUID runId) {

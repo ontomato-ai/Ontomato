@@ -279,30 +279,137 @@
   .schedules-hidden-projection {
     display: none;
   }
+  .schedules-readonly {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--sdk-text-color-secondary);
+    font-size: var(--text-xs);
+  }
+  .schedules-tabs {
+    margin: 0 var(--page-gutter);
+  }
+  .trigger-scenario-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    justify-content: space-between;
+    gap: var(--spacing-sm);
+  }
+  .trigger-scenario-head h2 {
+    margin: 0;
+    font-size: var(--text-base);
+  }
+  .trigger-scenario-head p {
+    margin: 4px 0 0;
+    color: var(--sdk-text-color-secondary);
+    font-size: var(--text-sm);
+  }
+  .trigger-scenario-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--spacing-md);
+    margin-top: var(--spacing-md);
+  }
+  .trigger-scenario-card {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-xs);
+    min-width: 0;
+    padding: var(--spacing-md);
+    border: 1px solid var(--sdk-border-color);
+    border-radius: var(--radius-sm);
+    background: var(--sdk-fill-color-blank);
+    color: inherit;
+    text-align: start;
+    cursor: pointer;
+  }
+  .trigger-scenario-card:hover,
+  .trigger-scenario-card:focus-visible {
+    border-color: var(--sdk-color-primary);
+    outline: none;
+  }
+  .trigger-scenario-card h3 {
+    margin: 0;
+    color: var(--sdk-text-color-primary);
+    font-size: var(--text-sm);
+  }
+  .trigger-scenario-card p {
+    margin: 0;
+    color: var(--sdk-text-color-secondary);
+    font-size: var(--text-xs);
+    line-height: 1.55;
+  }
+  .trigger-scenario-path {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+  }
+  .trigger-scenario-step {
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: var(--sdk-fill-color-light);
+    color: var(--sdk-text-color-primary);
+    font-size: 11px;
+  }
+  .trigger-scenario-arrow {
+    color: var(--sdk-text-color-placeholder);
+    font-size: 11px;
+  }
+  .trigger-scenario-fields {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--spacing-sm);
+  }
+  .trigger-scenario-field {
+    min-width: 0;
+    padding: var(--spacing-sm);
+    border-radius: var(--radius-sm);
+    background: var(--sdk-fill-color-light);
+  }
+  .trigger-scenario-field span {
+    display: block;
+    font-size: var(--text-xs);
+  }
+  .trigger-scenario-field span:first-child {
+    margin-bottom: 4px;
+    color: var(--sdk-text-color-secondary);
+  }
+  .trigger-scenario-field span:last-child {
+    color: var(--sdk-text-color-primary);
+    font-size: var(--text-sm);
+    overflow-wrap: anywhere;
+  }
+  @media (max-width: 900px) {
+    .trigger-scenario-grid,
+    .trigger-scenario-fields {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
 </style>
 
 <div id="app" v-cloak class="schedules-shell">
   <page-header :title="pageTitle" :description="inline ? undefined : t('intro')">
     <template #actions>
-      <sdk-button
-        v-if="!inline"
-        ref="createButton"
-        type="primary"
-        :disabled="!canCreate || mode === 'create'"
-        :title="createBlockedReason || undefined"
-        data-action="new-task"
-        @click="startCreate"
-      >
-        <svg class="schedules-plus-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M5 12h14" />
-          <path d="M12 5v14" />
-        </svg>
-        {{ t("newTask") }}
-      </sdk-button>
+      <span v-if="!inline" class="schedules-readonly">
+        <sdk-icon name="lock" :size="14"></sdk-icon>
+        {{ t("readonly.label") }}
+      </span>
     </template>
   </page-header>
 
-  <section v-if="!inline || !formDialogOpen" ref="schedulePage" class="schedules">
+  <sdk-tabs v-if="!inline" v-model="tabModel" class="schedules-tabs">
+    <sdk-tab-pane name="triggers" :label="t('tab.triggers')"></sdk-tab-pane>
+    <sdk-tab-pane name="scenarios" :label="t('tab.scenarios')"></sdk-tab-pane>
+  </sdk-tabs>
+
+  <section
+    v-if="!inline || !formDialogOpen"
+    v-show="inline || tabModel === 'triggers'"
+    ref="schedulePage"
+    class="schedules"
+  >
     <projection slot="pageNotice"></projection>
 
     <sdk-alert
@@ -348,17 +455,86 @@
 
       <div v-if="!inline && tasksStatus === 'empty'" class="schedules-empty-actions-bar">
         <sdk-button v-if="hasActiveFilters" size="small" @click="clearFilters">{{ t("empty.clearFilters") }}</sdk-button>
-        <sdk-button
-          v-else
-          type="primary"
-          size="small"
-          :disabled="!canCreate"
-          :title="createBlockedReason || undefined"
-          @click="startCreate"
-        >{{ t("newTask") }}</sdk-button>
       </div>
     </div>
   </section>
+
+  <section v-if="!inline && tabModel === 'scenarios'" class="schedules" data-trigger-scenarios>
+    <div class="trigger-scenario-head">
+      <div>
+        <h2>{{ t("scenario.title") }}</h2>
+        <p>{{ t("scenario.description") }}</p>
+      </div>
+      <sdk-tag size="small" effect="plain">{{ scenarios.length }}</sdk-tag>
+    </div>
+    <div class="trigger-scenario-grid">
+      <button
+        v-for="scenario in scenarios"
+        :key="scenario.id"
+        type="button"
+        class="trigger-scenario-card"
+        :data-scenario-id="scenario.id"
+        @click="openScenario(scenario)"
+      >
+        <span class="schedules-focus-head">
+          <h3>{{ scenario.title }}</h3>
+          <sdk-tag size="small" effect="light" :type="scenario.kind === 'local' ? 'success' : 'info'">
+            {{ t(scenario.kind === "local" ? "scenario.local" : "scenario.api") }}
+          </sdk-tag>
+        </span>
+        <p>{{ scenario.description }}</p>
+        <span class="trigger-scenario-path" aria-hidden="true">
+          <template v-for="(step, index) in scenario.path" :key="`${scenario.id}-${step}`">
+            <span v-if="index > 0" class="trigger-scenario-arrow">→</span>
+            <span class="trigger-scenario-step">{{ step }}</span>
+          </template>
+        </span>
+        <span class="trigger-scenario-path">
+          <sdk-tag v-for="dimension in scenario.dimensions" :key="dimension" size="small" effect="plain">
+            {{ dimension }}
+          </sdk-tag>
+        </span>
+      </button>
+    </div>
+  </section>
+
+  <sdk-dialog
+    v-model="scenarioDialogOpen"
+    :title="selectedScenario ? t('scenario.dialogTitle', { name: selectedScenario.title }) : t('scenario.title')"
+    width="min(820px, calc(100% - 2rem))"
+    append-to-body
+    destroy-on-close
+  >
+    <div v-if="selectedScenario" class="schedules-dialog-body" data-trigger-scenario-detail>
+      <p class="schedules-drawer-sub">{{ selectedScenario.description }}</p>
+      <div class="trigger-scenario-fields">
+        <div class="trigger-scenario-field">
+          <span>{{ t("scenario.assertion") }}</span>
+          <span>{{ selectedScenario.assertion }}</span>
+        </div>
+        <div class="trigger-scenario-field">
+          <span>{{ t("scenario.dimensions") }}</span>
+          <span>{{ selectedScenario.dimensions.join(" · ") }}</span>
+        </div>
+        <div class="trigger-scenario-field">
+          <span>{{ t("scenario.source") }}</span>
+          <span>{{ selectedScenario.source }}</span>
+        </div>
+      </div>
+      <h3 class="schedules-section-title">{{ t("scenario.path") }}</h3>
+      <div class="trigger-scenario-path">
+        <template v-for="(step, index) in selectedScenario.path" :key="`${selectedScenario.id}-detail-${step}`">
+          <span v-if="index > 0" class="trigger-scenario-arrow">→</span>
+          <span class="trigger-scenario-step">{{ step }}</span>
+        </template>
+      </div>
+    </div>
+    <template #footer>
+      <div class="schedules-form-actions">
+        <sdk-button @click="closeScenario">{{ t("action.close") }}</sdk-button>
+      </div>
+    </template>
+  </sdk-dialog>
 
   <component
     v-if="!inline || formDialogOpen"
@@ -632,18 +808,7 @@
   >
 
     <div v-if="selected" class="schedules-drawer-body">
-      <projection slot="detailPause">
-        <template #actions>
-          <sdk-button
-            v-if="detailPauseCode === 'definition_changed'"
-            class="pause-review"
-            link
-            type="primary"
-            size="small"
-            @click="openEdit"
-          >{{ t("card.review") }}</sdk-button>
-        </template>
-      </projection>
+      <projection slot="detailPause"></projection>
 
       <details v-if="inline" class="schedules-task-details schedules-disclosure">
         <summary>{{ t("runs.taskSettings") }}</summary>

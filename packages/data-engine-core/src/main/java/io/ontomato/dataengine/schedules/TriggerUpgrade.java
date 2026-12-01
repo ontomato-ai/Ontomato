@@ -273,13 +273,15 @@ public final class TriggerUpgrade {
     switch (kind) {
       case "action" -> {
         target = text(effect, "actionId");
-        content = object("parameters", effect.hasNonNull("parameters") ? effect.get("parameters") : object());
+        content = canonicalContent("action", target,
+            object("parameters", effect.hasNonNull("parameters") ? effect.get("parameters") : object()));
       }
       case "workflow" -> {
         target = text(effect, "workflowId");
-        content = object("inputs", effect.hasNonNull("inputs") ? effect.get("inputs") : object());
-        if (effect.hasNonNull("requester")) content.set("requester", effect.get("requester"));
-        if (effect.hasNonNull("goalText")) content.set("goalText", effect.get("goalText"));
+        var activation = object("inputs", effect.hasNonNull("inputs") ? effect.get("inputs") : object());
+        if (effect.hasNonNull("requester")) activation.set("requester", effect.get("requester"));
+        if (effect.hasNonNull("goalText")) activation.set("goalText", effect.get("goalText"));
+        content = canonicalContent("workflow", target, activation);
       }
       default -> throw new IllegalArgumentException("Unsupported trigger effect: " + kind);
     }
@@ -334,6 +336,9 @@ public final class TriggerUpgrade {
       summary = array();
     }
     String notifyEmail = value(row, "notify_email");
+    content = "application".equals(kind)
+        ? canonicalContent("application", app, object("formRevision", form))
+        : canonicalContent(kind, target, content);
     var body = new TaskDefinition(value(row, "title"), app, content, form, parse(value(row, "frequency")),
         zone, notifyEmail == null || notifyEmail.isBlank() ? null : notifyEmail, null, kind, target);
     body.validate();
@@ -341,6 +346,11 @@ public final class TriggerUpgrade {
         summary, ((Number) row.get("revision")).longValue(), (Boolean) row.get("enabled"), value(row, "pause_code"),
         value(row, "pause_message"), (Timestamp) row.get("next_run_at"), null, locale,
         (Timestamp) row.get("created_at"), (Timestamp) row.get("updated_at"));
+  }
+
+  private static ObjectNode canonicalContent(String kind, String id, JsonNode activationConfig) {
+    var activation = object("kind", kind, "id", id).setAll((ObjectNode) activationConfig.deepCopy());
+    return object("source", object("kind", "schedule"), "activation", activation);
   }
 
   private String scheduledAction(String execution, String domain) {
@@ -417,12 +427,34 @@ public final class TriggerUpgrade {
       if (execution.startsWith("action:")) {
         definition.put("targetKind", "action");
         definition.put("targetId", execution.substring(7));
+        canonicalizeSnapshot(definition);
         return snapshot;
       }
     }
     definition.put("targetKind", "application");
     definition.putNull("targetId");
+    canonicalizeSnapshot(definition);
     return snapshot;
+  }
+
+  private static void canonicalizeSnapshot(ObjectNode definition) {
+    String kind = text(definition, "targetKind");
+    String id = "application".equals(kind) ? text(definition, "appId") : text(definition, "targetId");
+    JsonNode configNode = definition.path("content");
+    ObjectNode config = configNode.isObject()
+        ? (ObjectNode) configNode.deepCopy()
+        : object();
+    ObjectNode source = config.path("source").isObject()
+        ? (ObjectNode) config.get("source").deepCopy()
+        : object("kind", config.path("mode").asText("schedule"));
+    if (source.path("kind").asText().isBlank()) source.put("kind", "schedule");
+    config.remove(List.of("source", "mode", "queueName", "activation"));
+    config.put("kind", kind);
+    config.put("id", id);
+    if ("application".equals(kind)) {
+      config.put("formRevision", definition.path("formRevision").asText());
+    }
+    definition.set("content", object("source", source, "activation", config));
   }
 
   private JsonNode resultLink(Map<String, Object> row, TaskKey key, String canonical) {

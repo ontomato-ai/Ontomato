@@ -47,12 +47,12 @@ describe("built-in workflows panel validation", () => {
     expect(mod).not.toContain("usePanelData");
     expect(html).not.toMatch(/el-|--el-|v-loading/);
     expect(html).not.toContain("@state-change");
-    expect(html).not.toContain("<svg");
+    expect(html).toContain("wf-graph-stage");
     expect(html).not.toContain(".sdk-object-list-table");
     expect(desc.manifest.members).not.toHaveProperty("grantsHeader");
     expect(desc.manifest.members).toHaveProperty("grantsInForceTitle");
     expect(desc.manifest.members.catalog.config.rowActions).toMatchObject({
-      maxVisible: 4,
+      maxVisible: 1,
       fixed: "right",
     });
     expect(Object.values(desc.manifest.members as Record<string, { component?: string }>)).not.toContainEqual(
@@ -60,9 +60,9 @@ describe("built-in workflows panel validation", () => {
     );
     expect(desc.manifest.state.search.deepLink).toBe(true);
     expect(desc.manifest.state.viewing).not.toHaveProperty("deepLink", true);
-    expect(desc.manifest.state.creating).not.toHaveProperty("deepLink", true);
     expect(desc.manifest.state.inspectingGrants).not.toHaveProperty("deepLink", true);
     expect(desc.manifest.members.viewForm.operation).toBe("platform:Workflow.save");
+    expect(desc.manifest.members).toHaveProperty("graphSource");
     for (const tableSlot of ["catalog", "grantCaseScopedSteps", "grantInForce", "grantSuperseded", "grantDirect"] as const) {
       const columns = desc.manifest.members[tableSlot].config.columns as Array<{ key: string; labelKey?: string }>;
       for (const column of columns) {
@@ -125,6 +125,7 @@ describe("built-in workflows panel validation", () => {
     await validateBuiltinProductReferences(panels, projections, readCatalogue as never);
 
     expect(typeMap.get(WORKFLOW)?.reads).toHaveProperty("query");
+    expect(typeMap.get(WORKFLOW)?.reads).toHaveProperty("graph");
     expect(typeMap.get(WORKFLOW)?.reads).toHaveProperty("grantCaseScopedSteps");
 
     const ontology = JSON.parse(

@@ -3,10 +3,44 @@ import { mountPanel, usePanelContext, usePanelOperation, usePanelOutput } from "
 
 const TASK = "platform:Trigger";
 
+const TRIGGER_SCENARIOS = [
+  triggerScenario("fixed", "固定步骤执行", "api", "Trigger 启动后先执行一个固定 service step，再进入人工确认。", "service step 使用 Trigger.executor，后续人工项正常生成。", ["fixed", "triggerExecutor"], ["Trigger", "固定 service", "人工确认"], "workflow-api.e2e.test.ts"),
+  triggerScenario("schedule-agent", "定时 Agent 扫描", "api", "定时 Trigger 的首节点由 Agent 承担，Agent 以 Trigger.executor 身份执行。", "Agent 完成工作项，Run 正常结束。", ["schedule", "agent", "triggerExecutor"], ["定时事件", "Agent", "完成"], "workflow-api.e2e.test.ts"),
+  triggerScenario("queue", "Queue 启动 Workflow", "local", "Queue 事件通过 canonical Trigger 启动 Workflow，事件内容进入 variables.event。", "相同幂等键只启动一次；事件 payload 被保留。", ["queue", "workflow", "idempotency"], ["Queue", "Trigger", "Workflow"], "univ-local-workflow-e2e.ts"),
+  triggerScenario("http", "HTTP 事件启动 Workflow", "local", "httpService 来源通过统一事件接口投递并启动同构 Workflow。", "HTTP 事件和 Queue 使用相同的 activation 语义。", ["httpService", "workflow"], ["HTTP 请求", "Trigger", "Workflow"], "univ-local-workflow-e2e.ts"),
+  triggerScenario("ordering", "Queue orderingKey 保序", "local", "同一 orderingKey 的事件串行执行，前一个 Run 终态后才提升后一个。", "第一条等待人工时第二条保持 queued。", ["queue", "orderingKey"], ["事件 1", "等待终态", "事件 2"], "univ-local-workflow-e2e.ts"),
+  triggerScenario("concurrency", "Queue 并发上限", "local", "不同分区可以并行，但 maxConcurrency 限制 Trigger 的总在途数。", "达到上限后新事件等待名额释放。", ["queue", "maxConcurrency"], ["分区 A", "分区 B（等待）", "继续执行"], "univ-local-workflow-e2e.ts"),
+  triggerScenario("mailbox", "AgentMailbox 激活", "local", "事件不启动 Workflow，而是创建 AgentMailbox item，由 Agent 拉取执行。", "保留 sourceKind/sourceRef；并发额度持有到 Mailbox 终态。", ["queue", "agentMailbox"], ["事件", "Mailbox", "Agent"], "univ-local-workflow-e2e.ts"),
+  triggerScenario("cancel-replay", "取消与 Replay", "local", "Trigger Run 可后台取消；failed/cancelled/skipped Run 可显式 replay。", "取消级联下游；replay 使用新幂等键和冻结定义重新调度。", ["cancel", "replay", "frozen definition"], ["Trigger Run", "下游对象", "取消", "Replay"], "univ-local-workflow-e2e.ts"),
+  triggerScenario("disabled", "暂停不提升队列", "local", "Trigger 禁用后 queued 事件保留但不提升，重新启用后继续。", "禁用不会删除队列或事件。", ["disabled", "queue", "resume"], ["事件入队", "禁用", "重新启用", "继续"], "TriggerExecutionTest"),
+];
+
+function triggerScenario(id, title, kind, description, assertion, dimensions, path, source) {
+  return { id, title, kind, description, assertion, dimensions, path, source };
+}
+
 await mountPanel({
   setup() {
     const { instance, t, notify, navigate } = usePanelContext();
     const values = instance.state.values;
+    const tabModel = computed({
+      get: () => values.value.tab === "scenarios" ? "scenarios" : "triggers",
+      set: value => instance.state.set("tab", value === "scenarios" ? "scenarios" : "triggers"),
+    });
+    const selectedScenario = computed(() =>
+      TRIGGER_SCENARIOS.find(scenario => scenario.id === values.value.selectedScenario) ?? null);
+    const scenarioDialogOpen = computed({
+      get: () => Boolean(selectedScenario.value),
+      set: open => {
+        if (!open) instance.state.set("selectedScenario", null);
+      },
+    });
+    function openScenario(scenario) {
+      instance.state.set("selectedScenario", scenario.id);
+    }
+    function closeScenario() {
+      instance.state.set("selectedScenario", null);
+    }
     const initialValues = computed(() => values.value.initialValues);
     const selected = computed(() => values.value.selectedTask ?? null);
     const selectedId = computed(() => selected.value?.primaryKey ?? null);
@@ -47,17 +81,13 @@ await mountPanel({
 
     // Assistants use page state (`compose: "new"` or `compose: "edit"`) to open the owner's form before calling `fill_form`.
     const mode = computed(() => {
-      const compose = inline.value ? (values.value.workspaceCompose ?? values.value.compose) : values.value.compose;
+      if (!inline.value) return "view";
+      const compose = values.value.workspaceCompose ?? values.value.compose;
       if (compose === "new") return "create";
       return compose === "edit" && selected.value ? "edit" : "view";
     });
     const formDialogOpen = computed(() => mode.value === "create" || mode.value === "edit");
-    const pageTitle = computed(() => {
-      if (!inline.value) return t("panel.name");
-      if (mode.value === "create") return t("form.newScheduleTitle");
-      if (mode.value === "edit") return t("form.editScheduleTitle");
-      return t("workspace.title");
-    });
+    const pageTitle = computed(() => inline.value ? t("workspace.title") : t("panel.name"));
 
     // Independent right-side run records drawer state (SC-11, SC-12).
     const runsDrawerOpen = ref(Boolean(selected.value && mode.value === "view"));
@@ -455,12 +485,7 @@ await mountPanel({
     function onTaskRowAction(id, task) {
       const taskId = task?.id ?? task?.ref?.primaryKey;
       if (!taskId) return;
-      if (id === "review" || id === "edit") {
-        rememberFocus();
-        runsDrawerOpen.value = false;
-        selectTask(taskId);
-        setMode("edit");
-      } else if (id === "records" || id === "recordsQuick") {
+      if (id === "records" || id === "recordsQuick") {
         showRecords(taskId);
       } else if (id === "viewResult" || id === "viewEarlierResult") {
         void openTaskLatestResult(taskId, task);
@@ -562,6 +587,12 @@ await mountPanel({
 
     return {
       t,
+      tabModel,
+      scenarios: TRIGGER_SCENARIOS,
+      selectedScenario,
+      scenarioDialogOpen,
+      openScenario,
+      closeScenario,
       schedulePage,
       createButton,
       historyRecords,

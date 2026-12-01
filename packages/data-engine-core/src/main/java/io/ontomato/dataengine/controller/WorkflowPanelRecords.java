@@ -93,6 +93,20 @@ final class WorkflowPanelRecords {
         return row;
     }
 
+    static JSONObject graph(Workflow workflow) {
+        var definition = workflow.getDefinition();
+        var nodes = definition == null ? new JSONArray() : definition.getJSONArray("nodes");
+        var transitions = definition == null ? new JSONArray() : definition.getJSONArray("transitions");
+        var graph = JSONObject.of(
+                "schema", definition == null ? null : definition.getString("schema"),
+                "startNode", definition == null ? null : definition.getString("startNode"),
+                "nodes", nodes == null ? new JSONArray() : nodes,
+                "transitions", transitions == null ? new JSONArray() : transitions);
+        var fields = JSONObject.of("graph", JSONObject.of("kind", "json", "value", graph));
+        return JSONObject.of("primaryKey", workflow.getId(), "label", workflow.getName(),
+                "fields", fields, "fieldLabels", JSONObject.of("graph", "Workflow graph"));
+    }
+
     private String stepSummary(Workflow workflow) {
         var steps = workflowSteps(workflow);
         if (steps.isEmpty()) return translate.apply("noSteps");

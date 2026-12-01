@@ -44,4 +44,29 @@ class CaseExecutionGuardTest {
         when(actor.getDomainId()).thenReturn("other-domain");
         assertThrows(Denied.class, () -> guard.resolve(request, "approve", params, actor));
     }
+
+    @Test
+    void bindsANodeAndWorkItemWhenTheAssertionCarriesCanonicalRuntimeIdentity() throws Exception {
+        String key = "test-key";
+        var guard = new CaseExecutionGuard(key);
+        var actor = mock(User.class);
+        when(actor.getDomainId()).thenReturn("domain");
+        when(actor.getLoginCode()).thenReturn("alice");
+        var request = new MockHttpServletRequest();
+        String params = "{\"employeeId\":\"emp-01\"}";
+        String target = Base64.getUrlEncoder().withoutPadding()
+                .encodeToString("[\"Employee\",\"emp-01\"]".getBytes(UTF_8));
+        String proof = "run:workflow:3:2:" + (System.currentTimeMillis() + 10000)
+                + ":employee-check:work-item-1:" + target;
+        var mac = Mac.getInstance("HmacSHA256");
+        mac.init(new SecretKeySpec(key.getBytes(UTF_8), "HmacSHA256"));
+        String signature = Base64.getUrlEncoder().withoutPadding()
+                .encodeToString(mac.doFinal(String.join("\n", proof, "domain", "alice", "approve", params).getBytes(UTF_8)));
+        request.addHeader("X-Ontomato-Case-Run", proof);
+        request.addHeader("X-Ontomato-Case-Signature", signature);
+
+        assertEquals(new WorkflowStep("workflow", 3, 2, "run", "Employee", "emp-01"),
+                guard.resolve(request, "approve", params, actor));
+        assertThrows(Denied.class, () -> guard.resolve(request, "approve", "{}", actor));
+    }
 }

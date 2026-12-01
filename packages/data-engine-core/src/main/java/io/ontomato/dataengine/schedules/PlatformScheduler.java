@@ -71,6 +71,13 @@ public class PlatformScheduler {
               store.skipped(task, slot);
           }
         });
+    transactions.executeWithoutResult(
+        tx -> {
+          store.lockQueuedTriggers();
+          for (UUID id : QueuePolicy.admissible(store.queued(), store.runningCounts(),
+              store.runningOrderingKeys()))
+            store.promote(id);
+        });
     for (UUID id :
         store
             .jdbc()
@@ -91,7 +98,7 @@ public class PlatformScheduler {
           });
     }
     if (!now.isBefore(nextSettlement) && settling.compareAndSet(false, true)) {
-      nextSettlement = now.plusSeconds(30);
+      nextSettlement = now.plusSeconds(5);
       settlements.execute(
           () -> {
             try {
@@ -125,7 +132,8 @@ public class PlatformScheduler {
         return;
       }
       String key =
-          (provider != null && provider.remote() || "workflow".equals(definition.targetKind()))
+          (provider != null && provider.remote()
+              || java.util.List.of("workflow", "agentMailbox").contains(definition.activation().kind()))
               ? credentials.forOwner(execution.domainId(), execution.executorId()) : null;
       dispatchedKey = key;
       var actor =
@@ -139,8 +147,12 @@ public class PlatformScheduler {
         if (!applications.canEnter(definition.appId(), user))
           throw new ScheduleException(403, "PERMISSION_DENIED", "Application entry permission is required");
       }
-      store.jdbc().update("UPDATE trigger_run SET deadline=now()+(? * interval '1 minute') WHERE id=?",
-          provider != null ? provider.deadlineMinutes(execution) : "action".equals(definition.targetKind()) ? 61 : 2, id);
+      if ("workflow".equals(definition.activation().kind())) {
+        store.jdbc().update("UPDATE trigger_run SET deadline=NULL WHERE id=?", id);
+      } else {
+        store.jdbc().update("UPDATE trigger_run SET deadline=now()+(? * interval '1 minute') WHERE id=?",
+            provider != null ? provider.deadlineMinutes(execution) : "action".equals(definition.targetKind()) ? 61 : 2, id);
+      }
       if (provider != null && provider.asynchronous()) {
         var state = provider.start(execution, actor);
         apply(run, state);
@@ -230,13 +242,70 @@ public class PlatformScheduler {
       }
   }
 
-  private void settleOne(UUID id, Instant now) {
+  private void settleOne(UUID id, Instant now) throws Exception {
     var run = store.run(id);
     if (run == null || !"running".equals(run.status())) return;
+    var definition = run.snapshot().definition();
+    if ("workflow".equals(definition.activation().kind())) {
+      if (run.handle() == null || !run.handle().path("workflowRunId").isTextual()) {
+        if (run.dispatchedAt() != null && run.dispatchedAt().isBefore(now.minusSeconds(30)))
+          failure(run, "workflow_run_handle_missing",
+              "Workflow started but its Praxis run handle was not persisted", false);
+        return;
+      }
+      var execution = run.execution();
+      var user = identity.creator(execution.domainId(), execution.executorId());
+      if (user == null || !user.isEnable()) {
+        failure(run, "creator_unavailable", "Trigger executor is no longer an active domain member", true);
+        return;
+      }
+      var actor = new ScheduleApplication.Actor(
+          user,
+          identity.dataPermission(execution.domainId(), execution.executorId()),
+          null,
+          credentials.forOwner(execution.domainId(), execution.executorId()),
+          execution.locale());
+      try {
+        apply(run, capabilities.workflowStatus(execution, actor, run.handle()));
+      } catch (ScheduleException missing) {
+        if (missing.getStatusCode().value() == 404)
+          failure(run, "workflow_run_missing", missing.getReason(), false);
+        else throw missing;
+      }
+      return;
+    }
+    if ("agentMailbox".equals(definition.activation().kind())) {
+      if (run.handle() == null || !run.handle().path("agentMailboxItemId").isTextual()) {
+        if (run.dispatchedAt() != null && run.dispatchedAt().isBefore(now.minusSeconds(30)))
+          failure(run, "agent_mailbox_handle_missing",
+              "AgentMailbox was created but its item handle was not persisted", false);
+        return;
+      }
+      var execution = run.execution();
+      var user = identity.creator(execution.domainId(), execution.executorId());
+      if (user == null || !user.isEnable()) {
+        failure(run, "creator_unavailable", "Trigger executor is no longer an active domain member", true);
+        return;
+      }
+      var actor = new ScheduleApplication.Actor(
+          user,
+          identity.dataPermission(execution.domainId(), execution.executorId()),
+          null,
+          credentials.forOwner(execution.domainId(), execution.executorId()),
+          execution.locale());
+      try {
+        apply(run, capabilities.agentMailboxStatus(execution, actor, run.handle()));
+      } catch (ScheduleException missing) {
+        if (missing.getStatusCode().value() == 404)
+          failure(run, "agent_mailbox_missing", missing.getReason(), false);
+        else throw missing;
+      }
+      return;
+    }
     ScheduleApplication provider;
     try {
-      provider = run.snapshot().definition().application()
-          ? applications.require(run.snapshot().definition().appId(), run.snapshot().domainId()) : null;
+      provider = definition.application()
+          ? applications.require(definition.appId(), run.snapshot().domainId()) : null;
     } catch (ScheduleException missing) {
       if ("APPLICATION_NOT_FOUND".equals(missing.code)) {
         failure(run, "application_unavailable", "Scheduled application no longer installed", true);
@@ -286,7 +355,7 @@ public class PlatformScheduler {
 
   private void apply(TaskStore.Run run, JsonNode state) {
     String status = state.path("status").asText();
-    if (!Set.of("running", "completed", "failed", "skipped").contains(status))
+    if (!Set.of("running", "completed", "failed", "skipped", "cancelled").contains(status))
       throw new IllegalStateException("Invalid application execution state");
     transactions.executeWithoutResult(
         tx -> {
@@ -294,10 +363,12 @@ public class PlatformScheduler {
             store
                 .jdbc()
                 .update(
-                    "UPDATE trigger_run SET handle=?::jsonb,result_link=?::jsonb WHERE id=?"
+                    "UPDATE trigger_run SET handle=?::jsonb,result_link=?::jsonb,"
+                        + "execution_details=coalesce(?::jsonb,execution_details) WHERE id=?"
                         + " AND status='running'",
                     jsonValue(state.get("handle")),
                     jsonValue(state.get("resultLink")),
+                    jsonValue(state.get("executionDetails")),
                     run.id());
             return;
           }
@@ -307,7 +378,7 @@ public class PlatformScheduler {
                   .update(
                       """
 UPDATE trigger_run SET status=?,handle=coalesce(?::jsonb,handle),result_link=coalesce(?::jsonb,result_link),
-result_summary=?,result=?,execution_details=?::jsonb,spend_time=?,error_code=?,error_message=?,finished_at=now()
+result_summary=?,result=?,execution_details=coalesce(?::jsonb,execution_details),spend_time=?,error_code=?,error_message=?,finished_at=now()
 WHERE id=? AND status='running'
 """,
                       status,

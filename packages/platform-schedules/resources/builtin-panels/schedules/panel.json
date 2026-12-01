@@ -90,6 +90,20 @@
         },
         "default": ""
       },
+      "tab": {
+        "type": {
+          "kind": "scalar",
+          "type": "string"
+        },
+        "default": "triggers",
+        "deepLink": true
+      },
+      "selectedScenario": {
+        "type": {
+          "kind": "scalar",
+          "type": "string"
+        }
+      },
       "focusRunning": {
         "type": {
           "kind": "scalar",
@@ -167,80 +181,12 @@
         "state": {
           "selected": "selectedTask"
         },
-        "operations": {
-          "setEnabled": {
-            "operation": "triggers.setEnabled",
-            "target": "row"
-          },
-          "publish": {
-            "operation": "triggers.setStatus",
-            "target": "row",
-            "params": {
-              "status": {
-                "literal": "PUBLISHED"
-              },
-              "enabled": {
-                "literal": true
-              },
-              "revision": {
-                "rowField": "revision"
-              }
-            }
-          },
-          "unuse": {
-            "operation": "triggers.setStatus",
-            "target": "row",
-            "params": {
-              "status": {
-                "literal": "UNUSED"
-              },
-              "enabled": {
-                "literal": false
-              },
-              "revision": {
-                "rowField": "revision"
-              }
-            }
-          },
-          "runNow": {
-            "operation": "triggers.runNow",
-            "target": "row"
-          },
-          "delete": {
-            "operation": "triggers.delete",
-            "target": "row",
-            "params": {
-              "revision": {
-                "rowField": "revision"
-              }
-            }
-          }
-        },
         "config": {
           "presentation": "cards",
+          "readonly": true,
           "rowActions": {
             "maxVisible": 2,
             "items": [
-              {
-                "kind": "local",
-                "id": "review",
-                "labelKey": "card.review",
-                "tone": "primary",
-                "when": {
-                  "field": "pauseCode",
-                  "equals": "definition_changed"
-                }
-              },
-              {
-                "kind": "operation",
-                "operation": "publish",
-                "labelKey": "action.publish",
-                "tone": "primary",
-                "when": {
-                  "field": "status",
-                  "notEquals": "PUBLISHED"
-                }
-              },
               {
                 "kind": "local",
                 "id": "viewResult",
@@ -275,25 +221,6 @@
                 }
               },
               {
-                "kind": "operation",
-                "operation": "runNow",
-                "labelKey": "action.runNow"
-              },
-              {
-                "kind": "local",
-                "id": "edit",
-                "labelKey": "action.edit"
-              },
-              {
-                "kind": "operation",
-                "operation": "unuse",
-                "labelKey": "action.unuse",
-                "when": {
-                  "field": "status",
-                  "equals": "PUBLISHED"
-                }
-              },
-              {
                 "kind": "local",
                 "id": "records",
                 "labelKey": "action.records",
@@ -304,12 +231,6 @@
                     "skipped"
                   ]
                 }
-              },
-              {
-                "kind": "operation",
-                "operation": "delete",
-                "labelKey": "action.delete",
-                "tone": "danger"
               }
             ]
           }
@@ -577,7 +498,7 @@
       "zh-CN": {
         "panel.name": "任务触发",
         "workspace.title": "定时任务",
-        "intro": "按计划运行动作、流程与应用任务，并查看每次运行记录",
+        "intro": "只读查看动作、流程与应用任务触发，以及每次运行记录",
         "newTask": "新建任务触发",
         "retry": "重试",
         "filter.label": "按目标类型筛选",
@@ -674,12 +595,24 @@
         "runError.autotest_busy": "上一批自动测试仍在运行",
         "runError.prior_run_active": "上一次运行仍在进行",
         "runError.legacy_failure": "升级前失败",
+        "readonly.label": "只读展示",
+        "tab.triggers": "触发列表",
+        "tab.scenarios": "测试场景",
+        "scenario.title": "Trigger 测试场景",
+        "scenario.description": "已固化的 Trigger、Queue、HTTP 事件、AgentMailbox 与失败恢复链路。",
+        "scenario.api": "接口 E2E",
+        "scenario.local": "univ_local",
+        "scenario.assertion": "断言",
+        "scenario.dimensions": "覆盖维度",
+        "scenario.source": "来源",
+        "scenario.dialogTitle": "场景：{name}",
+        "scenario.path": "预期链路",
         "notice.credentialRefused": "后台凭证没有续期（{reason}），因凭证暂停的任务触发会继续暂停。请重新登录后打开此页。"
       },
       "en": {
         "panel.name": "Task triggers",
         "workspace.title": "Scheduled tasks",
-        "intro": "Schedule actions, workflows, and application tasks and review their execution history",
+        "intro": "Inspect action, workflow, and application task triggers and review their execution history",
         "newTask": "New trigger",
         "retry": "Retry",
         "filter.label": "Filter by target type",
@@ -776,6 +709,18 @@
         "runError.autotest_busy": "The previous test batch was still running",
         "runError.prior_run_active": "The previous run of this trigger was still going",
         "runError.legacy_failure": "It failed before the upgrade",
+        "readonly.label": "Read only",
+        "tab.triggers": "Trigger list",
+        "tab.scenarios": "Test scenarios",
+        "scenario.title": "Trigger test scenarios",
+        "scenario.description": "Fixed Trigger, Queue, HTTP, AgentMailbox, and recovery paths from the end-to-end suites.",
+        "scenario.api": "API E2E",
+        "scenario.local": "univ_local",
+        "scenario.assertion": "Assertion",
+        "scenario.dimensions": "Dimensions",
+        "scenario.source": "Source",
+        "scenario.dialogTitle": "Scenario: {name}",
+        "scenario.path": "Expected path",
         "notice.credentialRefused": "Your background credential was not renewed ({reason}), so triggers paused on it stay paused. Open this page again after signing in with your account."
       },
       "zh-TW": {

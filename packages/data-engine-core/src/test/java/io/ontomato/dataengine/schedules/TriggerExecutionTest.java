@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 import com.alibaba.fastjson2.JSONObject;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.ontomato.dataengine.bean.PythonExecuteResult;
 import io.ontomato.dataengine.bean.action.Action;
 import io.ontomato.dataengine.bean.function.Function;
@@ -32,8 +33,8 @@ class TriggerExecutionTest {
       mock(WorkflowService.class), mock(CapabilityDefinitions.class), "http://praxis:18600/");
 
   @Test void workflowUsesExecutorCredentialAndPreservesPraxisRequesterRules() {
-    var def = new TaskDefinition("Review", null, object("requester", "requesting-member", "inputs", object("step", object("key", 1))),
-        null, object(), "UTC", null, null, "workflow", "review-case");
+    var def = definition("Review", "workflow", "review-case",
+        object("requester", "requesting-member", "inputs", object("step", object("key", 1))));
     var actor = actor("actual-executor", "executor-login");
     var scheduledAt = Instant.parse("2026-11-26T10:00:00Z");
     var request = capabilities.praxisRunRequest(execution(def, actor, "schedule", scheduledAt), actor);
@@ -50,6 +51,91 @@ class TriggerExecutionTest {
     assertEquals("clicker-login", parse(requestBody(manual)).path("requester").asText());
   }
 
+  @Test void workflowRequestCarriesTypedVariablesForAgentTasks() {
+    var def = definition("Agent review", "workflow", "agent-review",
+        object("requester", "requesting-member", "inputs", object("agent-step", object("batch", 4))));
+    var actor = actor("actual-executor", "executor-login");
+    var request = capabilities.praxisRunRequest(execution(def, actor, "schedule", Instant.now()), actor);
+    var body = parse(requestBody(request));
+    assertEquals(4, body.at("/inputs/agent-step/batch").asInt());
+    assertTrue(body.has("variables"));
+  }
+
+  @Test void eventTriggerAcceptsAnEventPayloadAndUsesEventFrequency() {
+    var input = object("title", "Queue review", "notifyEmail", null, "content", object(
+        "source", object("kind", "queue", "queueName", "review-inbox",
+            "orderingKey", "employeeId", "maxConcurrency", 3),
+        "activation", object("kind", "workflow", "id", "agent-review",
+            "inputs", object(), "variables", object("tenant", "north"))),
+        "frequency", object("kind", "event"));
+    var def = TaskDefinition.input(input, "UTC", false);
+    assertTrue(def.eventDriven());
+    assertFalse(def.scheduled());
+    assertEquals("workflow", def.activation().kind());
+    assertEquals("agent-review", def.activation().id());
+    assertEquals("queue", def.source().kind());
+    assertEquals("review-inbox", def.source().queueName());
+    assertEquals("employeeId", def.source().orderingKey());
+    assertEquals(3, def.source().maxConcurrency());
+    var eventId = UUID.randomUUID();
+    var withEvent = def.withEvent(eventId, object("orderId", "o-1", "employeeId", "staff-1"));
+    assertEquals("staff-1", def.orderingKey(object("employeeId", "staff-1")));
+    var actor = actor("actual-executor", "executor-login");
+    var request = capabilities.praxisRunRequest(execution(withEvent, actor, "queue", null), actor);
+    var body = parse(requestBody(request));
+    assertEquals("north", body.at("/variables/tenant").asText());
+    assertEquals(eventId.toString(), body.at("/variables/event/id").asText());
+    assertEquals("o-1", body.at("/variables/event/payload/orderId").asText());
+  }
+
+  @Test void agentMailboxActivationBuildsAnIdempotentPullTask() {
+    var input = object("title", "Agent inbox scan", "notifyEmail", null,
+        "content", object(
+            "source", object("kind", "schedule"),
+            "activation", object("kind", "agentMailbox", "id", "agent-duty",
+                "instruction", "Review the employee's pending tasks.",
+                "outputMode", "json", "timeoutMs", 30000,
+                "input", object("scope", "self"))),
+        "frequency", object("kind", "daily", "time", "09:00"));
+    var def = TaskDefinition.input(input, "UTC", false);
+    var actor = actor("actual-executor", "executor-login");
+    var execution = execution(def, actor, "schedule", Instant.parse("2026-11-30T01:00:00Z"));
+
+    var request = capabilities.agentMailboxRequest(execution, actor);
+    var body = parse(requestBody(request));
+    assertEquals("agent-duty", def.activation().id());
+    assertEquals(execution.runId().toString(), request.headers().firstValue("Idempotency-Key").orElseThrow());
+    assertEquals("agent-duty", body.path("agentId").asText());
+    assertEquals("actual-executor", body.path("executeAs").asText());
+    assertEquals("self", body.at("/input/scope").asText());
+  }
+
+  @Test void agentMailboxActivationRefusesUndelegatedProxyExecution() {
+    var input = object("title", "Agent inbox scan", "notifyEmail", null,
+        "content", object(
+            "source", object("kind", "schedule"),
+            "activation", object("kind", "agentMailbox", "id", "agent-duty",
+                "instruction", "Review another employee's tasks.", "executeAs", "someone-else")),
+        "frequency", object("kind", "daily", "time", "09:00"));
+    var def = TaskDefinition.input(input, "UTC", false);
+    var actor = actor("actual-executor", "executor-login");
+    var execution = execution(def, actor, "schedule", Instant.parse("2026-11-30T01:00:00Z"));
+
+    var denied = assertThrows(ScheduleException.class,
+        () -> capabilities.agentMailboxRequest(execution, actor));
+    assertEquals("PERMISSION_DENIED", denied.code);
+  }
+
+  @Test void eventTriggersRejectAnUnimplementedCoalescingWindow() {
+    var input = object("title", "Queue review", "notifyEmail", null, "content", object(
+        "source", object("kind", "queue", "queueName", "review-inbox", "windowSeconds", 10),
+        "activation", object("kind", "workflow", "id", "review", "inputs", object())),
+        "frequency", object("kind", "event"));
+
+    var error = assertThrows(ScheduleException.class, () -> TaskDefinition.input(input, "UTC", false));
+    assertTrue(error.getReason().contains("windowSeconds"));
+  }
+
   @Test void bindsOneActualStartTimeToEveryDynamicDateWithoutChangingStaticParameters() throws Exception {
     var action = new Action();
     action.setDomainId("domain");
@@ -63,8 +149,8 @@ class TriggerExecutionTest {
     var output = new PythonExecuteResult();
     output.setResult("published");
     when(actions.executeScheduled(eq(action), any(), eq("en"), any(), isNull(), eq(60), any())).thenReturn(output);
-    var def = new TaskDefinition("Posting", null, object("parameters", object("category", "debit"), "runStartParameters", List.of("first", "second")),
-        null, object(), "UTC", null, null, "action", "post");
+    var def = definition("Posting", "action", "post",
+        object("parameters", object("category", "debit"), "runStartParameters", List.of("first", "second")));
     var actor = actor("actual-executor", "executor-login");
     var execution = execution(def, actor, "schedule", Instant.parse("2026-11-26T10:00:00Z"));
     var result = capabilities.start(execution, actor);
@@ -88,8 +174,7 @@ class TriggerExecutionTest {
     function.setCode("print('retired')");
     action.setFunction(function);
     when(actions.queryById("post")).thenReturn(action);
-    var def = new TaskDefinition("Posting", null, object("parameters", object()), null,
-        object(), "UTC", null, null, "action", "post");
+    var def = definition("Posting", "action", "post", object("parameters", object()));
     var actor = actor("executor", "executor-login");
     var execution = execution(def, actor, "schedule", Instant.now());
 
@@ -101,15 +186,21 @@ class TriggerExecutionTest {
   }
 
   @Test void malformedDynamicFieldsAreRefusedBeforeSaving() {
-    var input = object("title", "Test", "targetKind", "action", "targetId", "action", "notifyEmail", null,
+    var input = object("title", "Test", "notifyEmail", null,
         "frequency", object("kind", "daily", "time", "09:00"),
-        "content", object("parameters", object("at", "already-bound"), "runStartParameters", List.of("at")));
+        "content", object(
+            "source", object("kind", "schedule"),
+            "activation", object("kind", "action", "id", "action",
+                "parameters", object("at", "already-bound"), "runStartParameters", List.of("at"))));
     assertThrows(ScheduleException.class, () -> TaskDefinition.input(input, "UTC", false));
   }
 
   @Test void monthlySlotsPastTheMonthEndRunOnItsLastDay() {
-    var def = new TaskDefinition("Monthly", null, object("parameters", object()), null,
-        object("kind", "monthly", "day", 31, "time", "09:00"), "Asia/Shanghai", null, null, "action", "post");
+    var def = new TaskDefinition("Monthly", null,
+        object("source", object("kind", "schedule"),
+            "activation", object("kind", "action", "id", "post", "parameters", object())),
+        null, object("kind", "monthly", "day", 31, "time", "09:00"),
+        "Asia/Shanghai", null, null, "action", "post");
     var now = Instant.parse("2026-02-01T00:00:00Z");
     assertEquals(Instant.parse("2026-02-28T01:00:00Z"), def.next(now, now));
   }
@@ -119,6 +210,28 @@ class TriggerExecutionTest {
     parameter.setName(name);
     parameter.setType(Parameter.TYPE_TIME);
     return parameter;
+  }
+
+  private static TaskDefinition definition(
+      String title,
+      String kind,
+      String id,
+      ObjectNode activation
+  ) {
+    activation.put("kind", kind);
+    activation.put("id", id);
+    return new TaskDefinition(
+        title,
+        null,
+        object("source", object("kind", "schedule"), "activation", activation),
+        null,
+        object(),
+        "UTC",
+        null,
+        null,
+        kind,
+        id
+    );
   }
 
   private static ScheduleApplication.Actor actor(String id, String login) {

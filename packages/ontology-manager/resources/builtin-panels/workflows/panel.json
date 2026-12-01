@@ -15,18 +15,50 @@
           "objectType": "platform:Workflow"
         }
       },
-      "creating": {
+      "inspectingGrants": {
+        "type": {
+          "kind": "object",
+          "objectType": "platform:Workflow"
+        }
+      },
+      "tab": {
+        "type": {
+          "kind": "scalar",
+          "type": "string"
+        },
+        "default": "workflows",
+        "deepLink": true
+      },
+      "selectedGraphNode": {
+        "type": {
+          "kind": "scalar",
+          "type": "string"
+        }
+      },
+      "selectedScenario": {
+        "type": {
+          "kind": "scalar",
+          "type": "string"
+        }
+      },
+      "workflowGraph": {
+        "type": {
+          "kind": "json"
+        }
+      },
+      "graphLoading": {
         "type": {
           "kind": "scalar",
           "type": "boolean"
         },
         "default": false
       },
-      "inspectingGrants": {
+      "graphError": {
         "type": {
-          "kind": "object",
-          "objectType": "platform:Workflow"
-        }
+          "kind": "scalar",
+          "type": "string"
+        },
+        "default": ""
       }
     },
     "members": {
@@ -38,20 +70,6 @@
         },
         "state": {
           "search": "search"
-        },
-        "operations": {
-          "activate": {
-            "operation": "workflows.activate",
-            "target": "row"
-          },
-          "deactivate": {
-            "operation": "workflows.deactivate",
-            "target": "row"
-          },
-          "delete": {
-            "operation": "workflows.delete",
-            "target": "row"
-          }
         },
         "config": {
           "layout": "table",
@@ -104,9 +122,9 @@
           ],
           "rowActions": {
             "labelKey": "col.actions",
-            "width": 210,
-            "minWidth": 204,
-            "maxVisible": 4,
+            "width": 92,
+            "minWidth": 88,
+            "maxVisible": 1,
             "fixed": "right",
             "items": [
               {
@@ -115,37 +133,6 @@
                 "labelKey": "action.view",
                 "icon": "eye",
                 "tone": "primary"
-              },
-              {
-                "kind": "operation",
-                "operation": "activate",
-                "labelKey": "action.activate",
-                "icon": "play-circle",
-                "when": {
-                  "field": "canActivate",
-                  "equals": true
-                }
-              },
-              {
-                "kind": "operation",
-                "operation": "deactivate",
-                "labelKey": "action.deactivate",
-                "icon": "pause-circle",
-                "when": {
-                  "field": "canDeactivate",
-                  "equals": true
-                }
-              },
-              {
-                "kind": "operation",
-                "operation": "delete",
-                "labelKey": "action.delete",
-                "icon": "trash-2",
-                "tone": "danger",
-                "disabledWhen": {
-                  "field": "statusCode",
-                  "equals": "ACTIVE"
-                }
               }
             ]
           }
@@ -168,19 +155,19 @@
         "description": "Read-only form displaying an existing workflow definition, case object mapping, and steps.",
         "id": "builtin-product-ontology-workflows-view-form"
       },
-      "createForm": {
-        "component": "ObjectForm",
-        "type": "platform:Workflow",
+      "graphSource": {
+        "component": "ObjectSummary",
+        "target": "viewing",
         "data": {
-          "createForm": "createForm"
+          "record": "graph"
         },
-        "operation": "platform:Workflow.save",
         "config": {
-          "actions": "none"
+          "showTitle": false,
+          "fields": []
         },
-        "name": "Create workflow draft form",
-        "description": "Form for authoring and saving a new workflow draft through platform:Workflow.save.",
-        "id": "builtin-product-ontology-workflows-create-form"
+        "name": "Workflow graph source",
+        "description": "Canonical v2 nodes and transitions read only for the graph and node inspector.",
+        "id": "builtin-product-ontology-workflows-graph-source"
       },
       "grantsInForceTitle": {
         "component": "RecordTemplate",
@@ -326,7 +313,7 @@
     "messages": {
       "en": {
         "pageTitle": "Workflows",
-        "pageDescription": "Define workflow steps, execution roles, and case record permissions",
+        "pageDescription": "Inspect canonical workflow graphs, node contracts, and case record permissions",
         "searchPlaceholder": "Search by workflow name, description, steps, or owner",
         "empty": "No workflows yet.",
         "noMatch": "No matching workflows.",
@@ -372,11 +359,45 @@
         "grants.directHint": "Not written by any workflow. They stand on their own, so deactivating a workflow never withdraws them.",
         "grants.emptyDirect": "No direct grants in this domain.",
         "grants.refresh": "Refresh authority",
+        "readonly.label": "Read only",
+        "tab.workflows": "Workflow graphs",
+        "tab.scenarios": "Test scenarios",
+        "graph.title": "Workflow graph",
+        "graph.loading": "Loading workflow graph",
+        "graph.unavailable": "This workflow has no readable v2 graph.",
+        "graph.start": "Start",
+        "graph.nodes": "{count} nodes",
+        "graph.transitions": "{count} transitions",
+        "graph.clickHint": "Select a node to inspect its execution contract.",
+        "graph.rawTitle": "Canonical definition",
+        "node.title": "Node details",
+        "node.kind": "Node kind",
+        "node.performer": "Performer",
+        "node.capability": "Capability",
+        "node.actor": "Actor structure",
+        "node.completion": "Completion policy",
+        "node.invocation": "Invocation",
+        "node.identity": "Execution identity",
+        "node.input": "Input",
+        "node.agent": "Agent",
+        "node.wait": "Wait",
+        "node.raw": "Full node definition",
+        "scenario.title": "Workflow test scenarios",
+        "scenario.description": "Every workflow combination fixed in the API and univ_local end-to-end suites.",
+        "scenario.api": "API E2E",
+        "scenario.local": "univ_local",
+        "scenario.assertion": "Assertion",
+        "scenario.dimensions": "Dimensions",
+        "scenario.source": "Source",
+        "scenario.open": "Open scenario",
+        "scenario.dialogTitle": "Scenario: {name}",
+        "scenario.steps": "Expected execution path",
+        "scenario.noSteps": "No graph steps are declared for this scenario.",
         "notify.saved": "Workflow draft saved."
       },
       "zh-CN": {
         "pageTitle": "工作流",
-        "pageDescription": "定义流程步骤、执行角色与单据权限",
+        "pageDescription": "查看流程结构、环节执行契约与单据权限",
         "searchPlaceholder": "按工作流名称、说明、步骤或负责人搜索",
         "empty": "暂无工作流",
         "noMatch": "无匹配结果",
@@ -422,6 +443,40 @@
         "grants.directHint": "不归属于任何流程的手动直接授权；流程失效时不会撤回这些权限。",
         "grants.emptyDirect": "本域当前没有直接授权。",
         "grants.refresh": "刷新授权",
+        "readonly.label": "只读展示",
+        "tab.workflows": "流程图",
+        "tab.scenarios": "测试场景",
+        "graph.title": "工作流图",
+        "graph.loading": "正在读取工作流图",
+        "graph.unavailable": "该工作流没有可读取的 v2 图定义。",
+        "graph.start": "起点",
+        "graph.nodes": "{count} 个节点",
+        "graph.transitions": "{count} 条迁移",
+        "graph.clickHint": "点击节点查看执行契约。",
+        "graph.rawTitle": "canonical 定义",
+        "node.title": "环节详情",
+        "node.kind": "节点类型",
+        "node.performer": "执行者",
+        "node.capability": "能力",
+        "node.actor": "承办人结构",
+        "node.completion": "完成策略",
+        "node.invocation": "调用方式",
+        "node.identity": "执行身份",
+        "node.input": "输入",
+        "node.agent": "Agent",
+        "node.wait": "等待",
+        "node.raw": "完整节点定义",
+        "scenario.title": "工作流测试场景",
+        "scenario.description": "接口级组合用例与 univ_local 真实端到端链路中已固化的全部场景。",
+        "scenario.api": "接口 E2E",
+        "scenario.local": "univ_local",
+        "scenario.assertion": "断言",
+        "scenario.dimensions": "覆盖维度",
+        "scenario.source": "来源",
+        "scenario.open": "打开场景",
+        "scenario.dialogTitle": "场景：{name}",
+        "scenario.steps": "预期执行路径",
+        "scenario.noSteps": "该场景没有声明图步骤。",
         "notify.saved": "已保存工作流草稿"
       }
     }

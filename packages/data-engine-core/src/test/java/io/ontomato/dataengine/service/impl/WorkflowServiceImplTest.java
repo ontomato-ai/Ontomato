@@ -87,6 +87,19 @@ class WorkflowServiceImplTest {
   }
 
   @Test
+  void activationTreatsTimerAsControlCapabilityWithoutGrantingAnAction() {
+    Workflow workflow = workflow(step(1, "SYSTEM", "wait:timer"));
+    when(workflows.queryByIdForUpdate("w1", DOMAIN)).thenReturn(workflow);
+    when(workflows.publishVersion(workflow)).thenReturn(1);
+
+    Workflow activated = service.activate("w1", DOMAIN, "U1");
+
+    assertEquals(Workflow.STATUS_ACTIVE, activated.getStatus());
+    verify(grants, never()).grant(anyString(), anyString(), anyString(), anyString(), anyString(),
+        anyInt(), any(), any());
+  }
+
+  @Test
   void activationRefusesDraftAndUnusedActionsBeforeWritingGrants() {
     Workflow workflow = workflow(step(1, "LEADER", "approve"));
     when(workflows.queryByIdForUpdate("w1", DOMAIN)).thenReturn(workflow);

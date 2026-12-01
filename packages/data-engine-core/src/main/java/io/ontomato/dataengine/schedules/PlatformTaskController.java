@@ -153,6 +153,39 @@ public class PlatformTaskController {
     return ResponseEntity.accepted().body(service.manual(id, key, locale.toLanguageTag(), PreviewExecution.isPreview(request)));
   }
 
+  /** Event-driven triggers accept one idempotent event per call. */
+  @PostMapping("/{id}/events")
+  public ResponseEntity<JsonNode> event(
+      @PathVariable String id,
+      @RequestHeader("Idempotency-Key") UUID key,
+      @RequestBody(required = false) JsonNode input,
+      Locale locale,
+      jakarta.servlet.http.HttpServletRequest request) {
+    return ResponseEntity.accepted().body(
+        service.event(id, key, input == null ? ScheduleJson.object() : input,
+            locale.toLanguageTag(), PreviewExecution.isPreview(request)));
+  }
+
+  @PostMapping("/{id}/runs/{runId}/cancel")
+  public JsonNode cancel(
+      @PathVariable String id,
+      @PathVariable UUID runId,
+      @RequestBody(required = false) JsonNode input,
+      Locale locale) {
+    return service.cancel(id, runId, input == null ? ScheduleJson.object() : input,
+        locale.toLanguageTag());
+  }
+
+  @PostMapping("/{id}/runs/{runId}/retry")
+  public ResponseEntity<JsonNode> retry(
+      @PathVariable String id,
+      @PathVariable UUID runId,
+      @RequestHeader("Idempotency-Key") UUID retryId,
+      Locale locale) {
+    return ResponseEntity.accepted().body(
+        service.retry(id, runId, retryId, locale.toLanguageTag()));
+  }
+
   @GetMapping("/{id}/runs")
   public JsonNode history(
       @PathVariable String id,

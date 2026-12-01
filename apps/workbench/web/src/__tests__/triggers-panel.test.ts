@@ -192,62 +192,6 @@ function triggerRow(
   };
 }
 
-const sampleForm = {
-  fields: [
-    { path: "/task/title", label: "Title", required: true, readOnly: false, control: { kind: "text" as const }, valueSchema: { type: "string" } },
-    {
-      path: "/task/targetKind",
-      label: "Target kind",
-      required: true,
-      readOnly: false,
-      refreshOnChange: true,
-      control: {
-        kind: "select" as const,
-        options: [
-          { value: "application", label: "Application", description: null, disabled: false, disabledReason: null },
-          { value: "action", label: "Action", description: null, disabled: false, disabledReason: null },
-          { value: "workflow", label: "Workflow", description: null, disabled: false, disabledReason: null },
-        ],
-      },
-      valueSchema: { type: "string" },
-    },
-    {
-      path: "/task/targetId",
-      label: "Target",
-      required: true,
-      readOnly: false,
-      control: {
-        kind: "select" as const,
-        options: [
-          { value: "wf-1", label: "Approval workflow", description: "Starts case approval", disabled: false, disabledReason: null },
-        ],
-      },
-      valueSchema: { type: "string" },
-    },
-    {
-      path: "/task/executorId",
-      label: "Executor",
-      required: false,
-      readOnly: false,
-      control: { kind: "reference" as const, objectType: "platform:User", multiple: false },
-      valueSchema: { type: ["string", "null"] },
-    },
-    {
-      path: "/task/coauthorIds",
-      label: "Coauthors",
-      required: false,
-      readOnly: false,
-      control: { kind: "reference" as const, objectType: "platform:User", multiple: true },
-      valueSchema: { type: "array", items: { type: "string" } },
-    },
-  ],
-  sections: [],
-  values: { task: { title: "", targetKind: "workflow", targetId: "wf-1", executorId: "alice", coauthorIds: ["bob"] } },
-  errors: [],
-  revision: 2,
-  save: { method: "POST" as const, path: "/platform/triggers", bodySchema: { type: "object" } },
-};
-
 const cleanup: Array<() => void> = [];
 afterEach(() => {
   while (cleanup.length) cleanup.pop()!();
@@ -381,7 +325,7 @@ describe("ontology triggers entry (shared builtin-product-scheduled-tasks panel)
     });
   });
 
-  it("renders multi-target triggers with governance metadata, workflow-started status, and Publish action", async () => {
+  it("renders multi-target triggers and governance metadata without write actions", async () => {
     const rows = [
       triggerRow("tr-1", "Approval dispatch", {
         targetKind: "workflow",
@@ -430,26 +374,13 @@ describe("ontology triggers entry (shared builtin-product-scheduled-tasks panel)
     expect(cards[0]!.textContent).toContain("Reviewed by: admin");
     expect(cards[0]!.textContent).toContain("Coauthors: bob");
     expect(cards[0]!.textContent).toContain("Workflow started");
-    expect(cards[0]!.querySelector(".el-switch")).not.toBeNull();
+    expect(cards[0]!.querySelector(".el-switch")).toBeNull();
 
-    // Pending review card: hides enabled switch and offers Publish operation with status/enabled/revision.
+    // Pending review is still visible as a state, but the read-only page offers no publish write.
     expect(cards[1]!.textContent).toContain("Pending review · v1");
     expect(cards[1]!.querySelector(".el-switch")).toBeNull();
-    const publishBtn = cards[1]!.querySelector<HTMLButtonElement>('[data-operation="publish"]');
-    expect(publishBtn).not.toBeNull();
-    publishBtn!.click();
-    await vi.waitFor(() => expect(route.sent).toContainEqual(expect.objectContaining({
-      path: "/api/panel-operations/intents",
-      body: {
-        applicationId: appId,
-        useId: use.id,
-        operationId: "tasks.publish",
-        call: {
-          target: { kind: "object", objectType: TRIGGER, primaryKey: "tr-2" },
-          input: { status: "PUBLISHED", enabled: true, revision: 2 },
-        },
-      },
-    })));
+    expect(cards[1]!.querySelector('[data-operation="publish"]')).toBeNull();
+    expect(host.querySelector('[data-action="new-task"]')).toBeNull();
   });
 
   it("loads all triggers by default and restores them when the status filter is cleared", async () => {
@@ -503,8 +434,7 @@ describe("ontology triggers entry (shared builtin-product-scheduled-tasks panel)
     await waitForCards(2);
   });
 
-  it("opens create and edit dialogs without polluting the URL and mounts member reference pickers", async () => {
-    const formReads: DataReadRequest[] = [];
+  it("shows the trigger scenario catalog and opens a scenario detail without write controls", async () => {
     const rows = [
       triggerRow("tr-1", "Approval dispatch", {
         targetKind: "workflow",
@@ -522,46 +452,28 @@ describe("ontology triggers entry (shared builtin-product-scheduled-tasks panel)
         if (member === "pageNotice") return Response.json({ status: "ready", value: { primaryKey: "s", label: "Task triggers", fields: {}, outputs: { hasCredentialPaused: false, credentialStatus: "valid" } } });
         if (member === "appFilter") return Response.json({ status: "ready", value: [{ key: "", label: "All", count: 1 }] });
         if (member === "tasks") return Response.json({ status: "ready", value: rows });
-        if (member === "executorPicker" || member === "coauthorsPicker") {
-          return Response.json({ status: "ready", value: { options: [{ primaryKey: "alice", value: "alice", label: "Alice" }, { primaryKey: "bob", value: "bob", label: "Bob" }] } });
-        }
-        if (member === "newForm" || member === "editForm") {
-          formReads.push(body);
-          return Response.json({ status: "ready", value: sampleForm });
-        }
         return Response.json({ status: "ready", value: rows[0] });
       },
     });
 
     const host = await route.open();
     await vi.waitFor(() => expect(host.textContent).toContain("Approval dispatch"));
+    expect(host.querySelector('[data-action="new-task"]')).toBeNull();
+    expect(host.querySelector('[data-local-action="edit"]')).toBeNull();
 
-    const newButton = host.querySelector<HTMLButtonElement>('[data-action="new-task"]');
-    expect(newButton).not.toBeNull();
-    newButton!.click();
+    const scenariosTab = [...host.querySelectorAll<HTMLElement>('.el-tabs__item')]
+      .find(item => item.textContent?.trim() === "Test scenarios");
+    expect(scenariosTab).toBeDefined();
+    scenariosTab!.click();
     await vi.waitFor(() => {
-      expect(formReads.some((req) => req.memberPath[0]?.member === "newForm")).toBe(true);
+      expect(host.querySelector('[data-trigger-scenarios]')).not.toBeNull();
     });
-    expect(route.router.currentRoute.value.fullPath).toBe("/ontology/assets/triggers");
+    expect(host.querySelectorAll('[data-scenario-id]')).toHaveLength(9);
 
-    const cancelBtn = await vi.waitFor(() => {
-      const btn = [...document.body.querySelectorAll<HTMLButtonElement>('[data-form="create"] button')].find((b) => b.textContent?.trim() === "Cancel");
-      expect(btn).toBeDefined();
-      return btn!;
-    });
-    cancelBtn.click();
-    await vi.waitFor(() => expect(document.body.querySelector('[data-form="create"]')).toBeNull());
-
-    // Open edit dialog via row Edit action.
-    const editBtn = await vi.waitFor(() => {
-      const btn = host.querySelector<HTMLButtonElement>('[data-local-action="edit"]');
-      expect(btn).not.toBeNull();
-      return btn!;
-    });
-    editBtn.click();
+    host.querySelector<HTMLButtonElement>('[data-scenario-id="queue"]')!.click();
     await vi.waitFor(() => {
-      expect(formReads.some((req) => req.memberPath[0]?.member === "editForm")).toBe(true);
+      expect(document.body.querySelector('[data-trigger-scenario-detail]')).not.toBeNull();
     });
-    expect(document.body.querySelector('[data-form="edit"]')).not.toBeNull();
+    expect(document.body.querySelector('[data-trigger-scenario-detail]')?.textContent).toContain("Queue");
   });
 });

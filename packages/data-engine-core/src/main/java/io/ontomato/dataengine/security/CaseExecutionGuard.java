@@ -31,7 +31,7 @@ public class CaseExecutionGuard {
         if (proof == null && signature == null) return new Standalone();
         if (proof == null || signature == null || signingKey.isBlank()) throw invalid();
         String[] binding = proof.split(":", -1);
-        if (binding.length != 6) throw invalid();
+        if (binding.length != 6 && binding.length != 8) throw invalid();
         int version;
         int step;
         long expires;
@@ -46,8 +46,10 @@ public class CaseExecutionGuard {
         // The target is encoded as JSON inside base64url so the header can carry arbitrary object keys.
         String expected = sign(String.join("\n", proof, user.getDomainId(), user.getLoginCode(), actionId, parameters));
         if (!MessageDigest.isEqual(expected.getBytes(UTF_8), signature.getBytes(UTF_8))) throw invalid();
-        var target = com.alibaba.fastjson2.JSON.parseArray(new String(Base64.getUrlDecoder().decode(binding[5]), UTF_8));
-        return new WorkflowStep(binding[1], version, step, binding[0], target.getString(0), target.getString(1));
+        int targetIndex = binding.length == 8 ? 7 : 5;
+        var target = com.alibaba.fastjson2.JSON.parseArray(new String(Base64.getUrlDecoder().decode(binding[targetIndex]), UTF_8));
+        return new WorkflowStep(binding[1], version, step, binding[0],
+                target.getString(0), target.getString(1));
     }
 
     private String sign(String payload) {

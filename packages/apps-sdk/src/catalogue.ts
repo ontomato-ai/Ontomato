@@ -1107,8 +1107,8 @@ const components: readonly ComponentMetadata[] = [
     role: "control",
     group: "list",
     meaning:
-      "Lists scheduled tasks as workspace attention counters with a Resolve action or as full task cards carrying an application's schedule and latest run.",
-    effects: "Reads its bound `rows` datum as the reader and writes `selected` / `resolveTarget` when the reader opens or resolves a task. Cards dispatch the declared row operation `setEnabled` with enabled and the observed revision, and dispatch other named row operations through the panel instance.",
+      "Lists scheduled tasks as workspace attention counters with a Resolve action or as full task cards carrying an application's schedule and latest run. A readonly presentation keeps the same cards without the enabled switch or resolve action.",
+    effects: "Reads its bound `rows` datum as the reader and writes `selected` / `resolveTarget` when the reader opens or resolves a task. Unless readonly, cards dispatch the declared row operation `setEnabled` with enabled and the observed revision, and dispatch other named row operations through the panel instance.",
     bindsElement: ["PlatformObjectType:*"],
     data: {
       rows: { results: ["panelRecordList", "panelRecordQuery"], required: false },
@@ -1125,7 +1125,7 @@ const components: readonly ComponentMetadata[] = [
       resultCount: { kind: "scalar", type: "number" },
       runningCount: { kind: "scalar", type: "number" },
     },
-    configProps: ["presentation", "rowActions", "maxPerGroup", "resolveLabel", "showResolveAction", "emptyText"],
+    configProps: ["presentation", "rowActions", "maxPerGroup", "resolveLabel", "showResolveAction", "readonly", "emptyText"],
   }),
   defineComponentMeta({
     componentId: "EffectivePermissionsView",

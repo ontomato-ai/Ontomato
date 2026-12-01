@@ -116,10 +116,14 @@ class TriggerPanelReadsTest {
       when(task.updatedAt()).thenReturn(Instant.EPOCH);
     }
     var frequency = object("kind", "daily", "time", "09:00");
-    when(paused.definition()).thenReturn(new TaskDefinition("paused", null, object(), null, frequency,
-        "UTC", null, null, "workflow", "wf"));
-    when(recent.definition()).thenReturn(new TaskDefinition("recent", "agents", object("agentId", "agent-1"), "v1",
-        frequency, "UTC", null, null, "application", null));
+    when(paused.definition()).thenReturn(new TaskDefinition("paused", null,
+        object("source", object("kind", "schedule"),
+            "activation", object("kind", "workflow", "id", "wf", "inputs", object())),
+        null, frequency, "UTC", null, null, "workflow", "wf"));
+    when(recent.definition()).thenReturn(new TaskDefinition("recent", "agents",
+        object("source", object("kind", "schedule"),
+            "activation", object("kind", "application", "id", "agents", "formRevision", "v1")),
+        "v1", frequency, "UTC", null, null, "application", null));
     when(paused.pause()).thenReturn(new TaskStore.Failure("credential_invalid", "Expired"));
     when(store.candidates("tenant", null, null, null)).thenReturn(List.of(paused, recent, hidden));
     when(store.candidates("tenant", null, null, Trigger.PUBLISHED)).thenReturn(List.of(paused, recent, hidden));
@@ -202,7 +206,10 @@ class TriggerPanelReadsTest {
           {"type": "object", "properties": {
               "kind": {"type": "string", "const": "cron"},
               "expression": {"type": "string", "minLength": 1}
-            }, "required": ["kind", "expression"], "additionalProperties": false}
+            }, "required": ["kind", "expression"], "additionalProperties": false},
+          {"type": "object", "properties": {
+              "kind": {"type": "string", "const": "event"}
+            }, "required": ["kind"], "additionalProperties": false}
         ],
         "$schema": "http://json-schema.org/draft-07/schema#"
         }
@@ -238,8 +245,10 @@ class TriggerPanelReadsTest {
   private record FrequencyCase(Number every, Locale locale, String message) {}
 
   private static JsonNode intervalDraft(Number every) {
-    return object("title", "Report", "targetKind", "workflow", "targetId", "workflow",
-        "notifyEmail", null, "content", object("inputs", object()),
+    return object("title", "Report", "notifyEmail", null,
+        "content", object(
+            "source", object("kind", "schedule"),
+            "activation", object("kind", "workflow", "id", "workflow", "inputs", object())),
         "frequency", object("kind", "interval", "every", every, "unit", "hour"));
   }
 
@@ -312,7 +321,7 @@ class TriggerPanelReadsTest {
     var focused = assertInstanceOf(JsonNode.class, record.read(subject,
         Map.of("primaryKey", task.id(), "runId", completed.id().toString())));
     assertEquals(completed.id().toString(), focused.get("primaryKey").asText());
-    assertEquals("platformSchedules.runStatus.workflowStarted", focused.at("/fields/status").asText());
+    assertEquals("platformSchedules.runStatus.completed", focused.at("/fields/status").asText());
     assertEquals("Earlier result\n\nSecond paragraph", focused.at("/fields/result").asText());
     assertEquals("/agents/chat?sessionId=old", focused.at("/outputs/resultPath").asText());
     assertEquals(object("kind", "json", "value", completed.resultLink()), focused.at("/fields/resultLink"));
@@ -327,7 +336,10 @@ class TriggerPanelReadsTest {
   }
 
   private static TaskDefinition runDefinition() {
-    return new TaskDefinition("Schedule", "agents", object(), null, object(), "UTC", null, null, "workflow", "workflow");
+    return new TaskDefinition("Schedule", null,
+        object("source", object("kind", "schedule"),
+            "activation", object("kind", "workflow", "id", "workflow", "inputs", object())),
+        null, object(), "UTC", null, null, "workflow", "workflow");
   }
 
   private static TaskStore.Run run(Trigger task, String status, String executor) {
@@ -343,8 +355,10 @@ class TriggerPanelReadsTest {
   @Test
   void formsReadStoredTriggersAndResolveEditAndTargetsForTheSameActor() {
     var task = trigger("editable");
-    when(task.definition()).thenReturn(new TaskDefinition("Saved", "agents", object(), null,
-        object("kind", "daily", "time", "09:00"), "UTC", null, null, "application", null));
+    when(task.definition()).thenReturn(new TaskDefinition("Saved", "agents",
+        object("source", object("kind", "schedule"),
+            "activation", object("kind", "application", "id", "agents", "formRevision", "v1")),
+        "v1", object("kind", "daily", "time", "09:00"), "UTC", null, null, "application", null));
     when(store.get("editable", false)).thenReturn(task);
     when(store.runViews(List.of("editable"), "admin")).thenReturn(
         List.of(new TaskStore.RunViews("editable", null, null, null, null)));
@@ -373,8 +387,10 @@ class TriggerPanelReadsTest {
     when(failed.nextRunAt()).thenReturn(Instant.parse("2026-11-27T04:00:00Z"));
     for (var task : List.of(earlier, failed)) {
       var id = task.id();
-      when(task.definition()).thenReturn(new TaskDefinition(id, null, object(), null,
-          object("kind", "daily", "time", "09:00"), "UTC", null, null, "workflow", "wf-1"));
+      when(task.definition()).thenReturn(new TaskDefinition(id, null,
+          object("source", object("kind", "schedule"),
+              "activation", object("kind", "workflow", "id", "wf-1", "inputs", object())),
+          null, object("kind", "daily", "time", "09:00"), "UTC", null, null, "workflow", "wf-1"));
     }
     when(store.ontologyIncoming("tenant", "workflow", "wf-1")).thenReturn(List.of(earlier, failed));
     when(definitions.canRead(any(), any())).thenReturn(true);

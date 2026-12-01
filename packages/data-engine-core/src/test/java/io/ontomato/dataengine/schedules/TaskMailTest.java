@@ -117,8 +117,10 @@ class TaskMailTest {
   }
 
   private static TaskStore.Run run(String setter, String locale) {
-    var definition = new TaskDefinition(TITLE, "agents", object(), "v1", object(), "UTC",
-        "recipient@example.test", null, "application", null);
+    var definition = new TaskDefinition(TITLE, "agents",
+        object("source", object("kind", "schedule"),
+            "activation", object("kind", "application", "id", "agents", "formRevision", "v1")),
+        "v1", object(), "UTC", "recipient@example.test", null, "application", null);
     var snapshot = new TaskStore.Snapshot("domain", "creator", definition, array(), locale, 1, "executor", 1, setter);
     return new TaskStore.Run(RUN_ID, "task/& old", snapshot, "manual", "running",
         null, null, null, null, null, null, null, null, null, null, null, null);

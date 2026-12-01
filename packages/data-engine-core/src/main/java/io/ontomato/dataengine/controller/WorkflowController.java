@@ -409,7 +409,8 @@ public class WorkflowController {
                 var definition = workflow == null ? null : render(workflow);
                 if (workflow != null && Workflow.STATUS_ACTIVE.equals(status) && "execution".equals(param.getString("purpose"))) {
                     var descriptors = new JSONObject();
-                    for (String actionId : workflow.getSteps().stream().map(WorkflowStep::getActionId).distinct().toList()) {
+                    for (String actionId : workflow.getSteps().stream().map(WorkflowStep::getActionId)
+                            .filter(capability -> !"wait:timer".equals(capability)).distinct().toList()) {
                         var action = actions.queryById(actionId);
                         if (action == null || !user.getDomainId().equals(action.getDomainId())
                                 || !io.ontomato.dataengine.bean.action.Action.STATUS_PUBLISHED.equals(action.getStatus()))
@@ -515,6 +516,14 @@ public class WorkflowController {
         return new WorkbenchPanelRead(WORKFLOW, "record", (subject, parameters) -> {
             var workflow = requirePanelWorkflow(subject, (String) parameters.get("primaryKey"));
             return workflowPanelRecords(subject, List.of(workflow)).describe(workflow, workflowReviewer(workflow));
+        });
+    }
+
+    @Bean
+    WorkbenchPanelRead workflowPanelGraph() {
+        return new WorkbenchPanelRead(WORKFLOW, "graph", (subject, parameters) -> {
+            var workflow = requirePanelWorkflow(subject, (String) parameters.get("primaryKey"));
+            return WorkflowPanelRecords.graph(workflow);
         });
     }
 

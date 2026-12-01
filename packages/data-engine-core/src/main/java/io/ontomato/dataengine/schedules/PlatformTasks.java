@@ -174,7 +174,8 @@ public class PlatformTasks {
     return object("id", task.id(), "creatorId", task.creator(), "executorId", task.executor(),
         "coauthorIds", task.coauthors(), "reviewedBy", task.reviewer(), "status", task.status(), "version", task.version(),
         "title", definition.title(), "description", definition.description(), "targetKind", definition.targetKind(),
-        "targetId", definition.targetId(), "targetName", names.forTarget(definition), "appId", definition.appId(),
+        "targetId", definition.targetId(), "activation", definition.activation(),
+        "targetName", names.forTarget(definition), "appId", definition.appId(),
         "content", definition.content(), "formRevision", definition.formRevision(), "summary", definition.application() ? array() : task.summary(),
         "frequency", definition.frequency(), "timeZone", definition.timeZone(), "notifyEmail", definition.notifyEmail(),
         "enabled", task.enabled(), "pause", pauseView(task, member), "nextRunAt", task.nextRunAt(), "lastFiredAt", task.lastFiredAt(),
@@ -395,7 +396,7 @@ public class PlatformTasks {
     if (!definition.application()) {
       if (publish) capabilities.authorize(definition, member, locale);
       else capabilities.verifyTarget(definition, editor.getDomainId(), locale);
-      boolean needsKey = publish && "workflow".equals(definition.targetKind());
+      boolean needsKey = publish && List.of("workflow", "agentMailbox").contains(definition.activation().kind());
       if (needsKey && self) credentials.prepareForSetup(editor);
       return new Prepared(definition, array(), needsKey && !self && !credentials.hasValidKey(member.getDomainId(), member.getId()));
     }
@@ -410,7 +411,7 @@ public class PlatformTasks {
   }
 
   private static Instant next(Prepared prepared, boolean enabled) {
-    if (!enabled || prepared.requiresCredential()) return null;
+    if (!enabled || prepared.requiresCredential() || !prepared.definition().scheduled()) return null;
     var now = Instant.now();
     return prepared.definition().next(now, now);
   }
@@ -553,6 +554,159 @@ public class PlatformTasks {
       if (run == null) throw new ScheduleException(409, "IDEMPOTENCY_CONFLICT", "Idempotency key reused");
       return run.wire(user.getId());
     });
+  }
+
+  /**
+   * Admit one queue or HTTP-service event as its own workflow run. The event id
+   * is the idempotency key; unlike scheduled runs, concurrent events are valid.
+   */
+  public JsonNode event(String id, UUID eventId, JsonNode input, String locale, boolean preview) {
+    var user = current();
+    var task = accessible(id, user, Verb.USE, false);
+    if (preview) throw new ScheduleException(422, PreviewExecution.WRITE_CODE, PreviewExecution.WRITE_MESSAGE);
+    if (!task.definition().eventDriven())
+      throw bad("This trigger does not accept queue or HTTP-service events");
+    if (!task.enabled() || !Trigger.PUBLISHED.equals(task.status()))
+      throw new ScheduleException(409, "TRIGGER_DISABLED", "Publish and enable the trigger before sending events");
+    keys(input, "payload");
+    JsonNode payload = input.path("payload");
+    if (!payload.isMissingNode() && !payload.isObject() && !payload.isNull())
+      throw bad("Event payload must be an object or null");
+    if (payload.isMissingNode() || payload.isNull()) payload = object();
+    var old = store.run(eventId);
+    if (old != null) return replayEvent(id, old, user, task.definition().mode());
+    var definition = task.definition().withEvent(eventId, payload);
+    String orderingKey = task.definition().orderingKey(payload);
+    prepare(definition, user, user.getId(), locale, true);
+    return transactions.execute(tx -> {
+      var locked = accessible(id, user, Verb.USE, true);
+      checkRevision(locked, task.revision());
+      var existing = store.run(eventId);
+      if (existing != null) return replayEvent(id, existing, user, locked.definition().mode());
+      var run = store.admitEvent(locked, user.getId(), eventId, locked.definition().mode(), definition, orderingKey);
+      if (run == null) throw new ScheduleException(409, "IDEMPOTENCY_CONFLICT", "Event id was already used");
+      return run.wire(user.getId());
+    });
+  }
+
+  private JsonNode replayEvent(String id, TaskStore.Run old, User actor, String trigger) {
+    if (id.equals(old.taskId()) && trigger.equals(old.trigger())
+        && actor.getId().equals(old.snapshot().executorId()))
+      return old.wire(actor.getId());
+    throw new ScheduleException(409, "IDEMPOTENCY_CONFLICT", "Event id was already used");
+  }
+
+  public JsonNode cancel(String id, UUID runId, JsonNode input, String locale) {
+    keys(input, "reason");
+    String reason = optionalText(input, "reason");
+    if (reason != null && reason.length() > 2000) throw bad("Cancellation reason is too long");
+    var user = current();
+    var task = accessible(id, user, Verb.USE, false);
+    var run = run(task, runId, user.getId());
+    if (List.of("completed", "failed", "skipped", "cancelled").contains(run.status()))
+      return run.wire(user.getId());
+
+    if ("running".equals(run.status()) && run.dispatchedAt() != null) {
+      var definition = run.snapshot().definition();
+      if (!List.of("workflow", "agentMailbox").contains(definition.activation().kind()))
+        throw new ScheduleException(409, "CANCEL_UNSUPPORTED",
+            "This running activation cannot be cancelled remotely");
+      for (int attempt = 0; attempt < 20
+          && (run.handle() == null || run.handle().isEmpty()); attempt++) {
+        try {
+          Thread.sleep(100);
+        } catch (InterruptedException interrupted) {
+          Thread.currentThread().interrupt();
+          throw new ScheduleException(503, "INTERRUPTED", "Cancellation was interrupted");
+        }
+        run = store.run(runId);
+      }
+      if (run.handle() == null || run.handle().isEmpty())
+        throw new ScheduleException(409, "RUN_HANDLE_PENDING",
+            "The activation is starting; retry cancellation");
+      var executor = identity.creator(run.snapshot().domainId(), run.snapshot().executorId());
+      if (executor == null || !executor.isEnable())
+        throw new ScheduleException(422, "TARGET_UNAVAILABLE",
+            "The Trigger executor is no longer active");
+      var execution = run.execution();
+      var actor = new ScheduleApplication.Actor(
+          executor,
+          identity.dataPermission(execution.domainId(), execution.executorId()),
+          null,
+          credentials.forOwner(execution.domainId(), execution.executorId()),
+          locale);
+      try {
+        if ("workflow".equals(definition.activation().kind()))
+          capabilities.cancelWorkflow(execution, actor, run.handle());
+        else
+          capabilities.cancelAgentMailbox(execution, actor, run.handle());
+      } catch (ScheduleException error) {
+        throw error;
+      } catch (Exception error) {
+        throw new ScheduleException(503, "DEPENDENCY_UNAVAILABLE",
+            io.ontomato.dataengine.util.ErrorText.programError(error, locale));
+      }
+    }
+
+    return transactions.execute(tx -> {
+      var locked = accessible(id, user, Verb.USE, true);
+      var current = run(locked, runId, user.getId());
+      if (List.of("completed", "failed", "skipped", "cancelled").contains(current.status()))
+        return current.wire(user.getId());
+      store.cancel(runId,
+          reason == null ? "Cancelled by " + user.getId() : reason);
+      return store.run(runId).wire(user.getId());
+    });
+  }
+
+  public JsonNode retry(String id, UUID sourceRunId, UUID newRunId, String locale) {
+    var user = current();
+    var task = accessible(id, user, Verb.USE, false);
+    var source = run(task, sourceRunId, user.getId());
+    if (!List.of("failed", "cancelled", "skipped").contains(source.status()))
+      throw new ScheduleException(409, "RETRY_UNSUPPORTED",
+          "Only failed, cancelled or skipped runs can be retried");
+    var previous = store.run(newRunId);
+    if (previous != null) return replayRetry(id, previous, user);
+
+    var definition = source.snapshot().definition();
+    String orderingKey = null;
+    boolean event = definition.eventDriven();
+    if (event) {
+      JsonNode config = definition.activationConfig();
+      JsonNode eventNode = config.path("variables").path("event");
+      if (!eventNode.isObject())
+        eventNode = config.path("input").path("event");
+      JsonNode payload = eventNode.path("payload");
+      if (!payload.isObject()) payload = object();
+      definition = definition.withEvent(newRunId, payload);
+      orderingKey = source.snapshot().definition().orderingKey(payload);
+    }
+    var retryDefinition = definition;
+    var retryOrderingKey = orderingKey;
+    prepare(retryDefinition, user, source.snapshot().executorId(), locale, true);
+    return transactions.execute(tx -> {
+      var locked = accessible(id, user, Verb.USE, true);
+      var existing = store.run(newRunId);
+      if (existing != null) return replayRetry(id, existing, user);
+      var admitted = event
+          ? store.admitEvent(locked, source.snapshot().executorId(), newRunId,
+              retryDefinition.mode(), retryDefinition, retryOrderingKey)
+          : store.admit(locked, source.snapshot().executorId(), newRunId,
+              source.trigger(), null, retryDefinition);
+      if (admitted == null)
+        throw new ScheduleException(409, "IDEMPOTENCY_CONFLICT",
+            "Retry idempotency key was already used");
+      return admitted.wire(source.snapshot().executorId());
+    });
+  }
+
+  private JsonNode replayRetry(String taskId, TaskStore.Run existing, User actor) {
+    if (taskId.equals(existing.taskId())
+        && actor.getId().equals(existing.snapshot().executorId()))
+      return existing.wire(actor.getId());
+    throw new ScheduleException(409, "IDEMPOTENCY_CONFLICT",
+        "Retry idempotency key was already used");
   }
 
   private JsonNode replayRun(String id, TaskStore.Run old, User actor) {
