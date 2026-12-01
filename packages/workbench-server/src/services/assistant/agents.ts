@@ -71,21 +71,26 @@ async function readAssistantAgents(
     ...(builder?.enabled && { presetAgentIds: { "app-builder": builder.id } }),
   });
 
-  // The entry's defaultAgent registration selects the default candidate; an entry without a registration naturally
-  // falls back to regular.
+  // An entry's explicit defaultAgent registration selects the default candidate. Without one the platform regular is
+  // only the fallback for applications that admit platform agents; applications narrowed to their own agents have no
+  // registered default, and their candidates simply speak for themselves.
   const candidates = definitions.filter(agent => agent.enabled && effectiveAssistantSkills(agent).some(isPageOperatorSkill));
   const registration = "defaultAgent" in entry.use ? entry.use.defaultAgent : undefined;
-  const defaultAgent = registration ?? { kind: "preset" as const, agentKind: "regular" };
-  const registered = defaultAgent.kind === "id"
+  const defaultAgent = registration ?? (includePlatformAgents ? { kind: "preset" as const, agentKind: "regular" } : undefined);
+  const registered = defaultAgent?.kind === "id"
     ? admitted.find(agent => agent.id === defaultAgent.id)
-    : admitted.find(agent => agent.kind === defaultAgent.agentKind);
-  if (registered && registered.application_id !== applicationId
+    : defaultAgent
+      ? admitted.find(agent => agent.kind === defaultAgent.agentKind)
+      : undefined;
+  if (registration && registered && registered.application_id !== applicationId
     && !(includePlatformAgents && registered.application_id === AGENTS_APPLICATION)) {
     throw new HttpError(500, `The entry's default agent belongs to application ${registered.application_id}, not ${applicationId}`, "INVALID_DEFAULT_AGENT");
   }
-  const selected = defaultAgent.kind === "id"
+  const selected = defaultAgent?.kind === "id"
     ? candidates.find(agent => agent.id === defaultAgent.id)
-    : candidates.find(agent => agent.kind === defaultAgent.agentKind);
+    : defaultAgent
+      ? candidates.find(agent => agent.kind === defaultAgent.agentKind)
+      : undefined;
 
   const presetAgentIds = Object.fromEntries(candidates
     .filter(agent => isPresetAgentKind(agent.kind))

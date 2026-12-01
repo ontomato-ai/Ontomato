@@ -115,6 +115,26 @@ it("narrows page candidates to the host application's agents when chat excludes 
   expect(mocks.locateViaJava).toHaveBeenCalledWith([{ applicationId: "operations", useId: "entry" }], credentials);
 });
 
+
+it("uses no fallback default in an application that excludes platform agents", async () => {
+  entry(undefined, false);
+
+  const result = await listAssistantAgents(owner, credentials, {
+    applicationId: "operations", entryKey: "entry", pageKey: "page",
+  });
+
+  expect(result.agents.map(agent => agent.id)).toEqual([opsDiagnosis.id]);
+  expect(result.defaultAgentId).toBeUndefined();
+});
+
+it("still rejects an explicitly registered platform default when platform agents are excluded", async () => {
+  entry({ kind: "preset", agentKind: "regular" }, false);
+
+  await expect(listAssistantAgents(owner, credentials, {
+    applicationId: "operations", entryKey: "entry", pageKey: "page",
+  })).rejects.toMatchObject({ code: "INVALID_DEFAULT_AGENT" });
+});
+
 it("uses the entry's registered preset default when that preset is a valid candidate", async () => {
   entry({ kind: "preset", agentKind: "knowledge-governance" });
 
