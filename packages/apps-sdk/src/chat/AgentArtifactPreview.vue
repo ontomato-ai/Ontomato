@@ -5,6 +5,7 @@ import {
   usePanelChatHost,
   type AgentArtifactTarget,
   type PanelChatHost,
+  type ArtifactActionsSlotScope,
   type ArtifactLinkSlotScope,
   type ArtifactRendererOverride,
   type ArtifactSlotScope,
@@ -65,7 +66,7 @@ defineSlots<{
   /** Custom artifact body renderer with default renderer fallback. */
   artifact?(scope: ArtifactSlotScope): unknown;
   /** Custom actions rendered in the preview header bar. */
-  "artifact-actions"?(scope: { artifact: RuntimeArtifact; title: string; caption?: string }): unknown;
+  "artifact-actions"?(scope: ArtifactActionsSlotScope): unknown;
   /** Custom Markdown artifact card renderer for links inside Markdown artifacts. */
   "artifact-link"?(scope: ArtifactLinkSlotScope): unknown;
 }>();
@@ -75,6 +76,7 @@ const slot = inject(projectionKey, null);
 const memberGetter = inject(panelMemberKey, null);
 const chatHost = usePanelChatHost();
 const defaultLabels = useShellLabels();
+const hostArtifactActions = computed(() => chatHost?.artifactActions ?? null);
 
 const currentArtifact = shallowRef<AgentArtifactTarget | null>(props.artifact ?? null);
 watch(
@@ -112,7 +114,10 @@ function handleArtifactUpdate(next: AgentArtifactTarget | null) {
       @loaded="emit('loaded', $event)"
     >
       <template v-if="$slots.artifact" #artifact="scope"><slot name="artifact" v-bind="scope" /></template>
-      <template v-if="$slots['artifact-actions']" #artifact-actions="scope"><slot name="artifact-actions" v-bind="scope" /></template>
+      <template v-if="$slots['artifact-actions'] || hostArtifactActions" #artifact-actions="scope">
+        <slot v-if="$slots['artifact-actions']" name="artifact-actions" v-bind="scope" />
+        <component v-else :is="hostArtifactActions" v-bind="scope" />
+      </template>
       <template v-if="$slots['artifact-link']" #artifact-link="scope"><slot name="artifact-link" v-bind="scope" /></template>
     </ShellAgentArtifactPreview>
   </div>

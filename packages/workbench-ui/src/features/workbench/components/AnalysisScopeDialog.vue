@@ -1,6 +1,12 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import { ElAlert } from "element-plus/es/components/alert/index";
+import { ElButton } from "element-plus/es/components/button/index";
+import { ElDialog } from "element-plus/es/components/dialog/index";
+import { ElForm, ElFormItem } from "element-plus/es/components/form/index";
+import { ElInput } from "element-plus/es/components/input/index";
+import { vLoading } from "element-plus/es/components/loading/index";
 import { z } from "zod";
 import type { RuntimeArtifact } from "@ontomato/contracts/agent-runtime-artifacts";
 import { useConversationContinuation } from "@ontomato/agent-shell-ui";

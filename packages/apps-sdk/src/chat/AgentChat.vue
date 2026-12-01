@@ -9,6 +9,7 @@ import {
   type AgentArtifactTarget,
   type AgentHostAgent,
   type AgentRunComplete,
+  type ArtifactActionsSlotScope,
   type ArtifactLinkSlotScope,
   type ArtifactRendererOverride,
   type ArtifactSlotScope,
@@ -141,7 +142,7 @@ defineSlots<{
   /** Custom inline artifact body renderer with fallback component and props. */
   artifact?(scope: ArtifactSlotScope): unknown;
   /** Custom actions rendered in inline artifact headers. */
-  "artifact-actions"?(scope: { artifact: RuntimeArtifact; title: string; caption?: string }): unknown;
+  "artifact-actions"?(scope: ArtifactActionsSlotScope): unknown;
 }>();
 
 
@@ -150,6 +151,7 @@ const panel = inject(panelContextKey, null);
 const member = inject(panelMemberKey, null)?.();
 const chatHost = usePanelChatHost();
 const defaultLabels = useShellLabels();
+const hostArtifactActions = computed(() => chatHost?.artifactActions ?? null);
 const serve = inject(servePageComposerKey, null);
 const currentArtifact = shallowRef<AgentArtifactTarget | null>(props.artifact);
 const artifactPort = chatHost?.artifacts;
@@ -686,7 +688,10 @@ defineExpose({
           </template>
           <template v-if="$slots['artifact-link']" #artifact-link="scope"><slot name="artifact-link" v-bind="scope" /></template>
           <template v-if="$slots.artifact" #artifact="scope"><slot name="artifact" v-bind="scope" /></template>
-          <template v-if="$slots['artifact-actions']" #artifact-actions="scope"><slot name="artifact-actions" v-bind="scope" /></template>
+          <template v-if="$slots['artifact-actions'] || hostArtifactActions" #artifact-actions="scope">
+            <slot v-if="$slots['artifact-actions']" name="artifact-actions" v-bind="scope" />
+            <component v-else :is="hostArtifactActions" v-bind="scope" />
+          </template>
         </ShellAgentChat>
       </div>
     </template>

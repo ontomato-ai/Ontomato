@@ -173,9 +173,12 @@ describe("BusinessWorkbench display-skill forwarding", () => {
   ])("uses the remembered agent only in the agents platform host ($applicationId)", async ({ applicationId, remembered }) => {
     localStorage.setItem("ontomato.workbench.agent", assistant.id);
     const patches: Record<string, unknown>[] = [];
+    let receivedArtifactActions: unknown;
     const ConversationDouble = defineComponent({
+      props: { chat: { type: Object, required: true } },
       emits: ["ready"],
-      setup(_, { emit, expose }) {
+      setup(props, { emit, expose }) {
+        receivedArtifactActions = (props.chat as { artifactActions?: unknown }).artifactActions;
         onMounted(() => emit("ready", true));
         expose({
           applyState: (patch: Record<string, unknown>) => patches.push(patch),
@@ -215,6 +218,7 @@ describe("BusinessWorkbench display-skill forwarding", () => {
     expect(patches[0]?.agentTarget).toEqual(remembered
       ? { className: "platform:AgentDefinition", primaryKey: assistant.id }
       : null);
+    expect((receivedArtifactActions as { name?: string } | undefined)?.name).toBe("WorkbenchArtifactActions");
   });
 
 });

@@ -1,5 +1,5 @@
 import { flushPromises, mount } from "@vue/test-utils";
-import { ref } from "vue";
+import { defineComponent, h, ref, type PropType } from "vue";
 import { createI18n } from "vue-i18n";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -223,6 +223,7 @@ async function mountRegisteredChat(options: {
   artifacts?: (runId: unknown) => ProductPanelReadResponse | Promise<ProductPanelReadResponse>;
   explicitFeedback?: ShellFeedbackPort;
   feedback?: ShellFeedbackPort;
+  artifactActions?: PanelChatHost["artifactActions"];
 } = {}) {
   const projection = registeredProjection(options.target ?? { kind: "id", id: DEPT_AGENT.id });
   const reads: PanelMemberReadRequest[] = [];
@@ -266,6 +267,7 @@ async function mountRegisteredChat(options: {
     install(app) {
       app.use(i18n);
       const host = { claimComposer, artifacts: artifactPort, feedback: options.feedback, defaultAgent: options.defaultAgent, display: options.display,
+        artifactActions: options.artifactActions,
         client: () => { throw new Error("A registered AgentChat must use member data and operations"); },
       };
       app.provide(panelChatHostKey, host);
@@ -382,6 +384,34 @@ describe("AgentChat registered member", () => {
     await vi.waitFor(() => expect(chat.member().querySelector('[role="group"]')).not.toBeNull());
     expect(chat.artifactPort.resolveArtifact).toHaveBeenCalledWith(registeredSession, oldRun, "outputs/summary.md");
   });
+  it("carries the host's artifact actions on a dataset card rendered by the panel member", async () => {
+    const HostActions = defineComponent({
+      props: {
+        artifact: { type: Object as PropType<RuntimeArtifact>, required: true },
+        title: { type: String, required: true },
+        caption: { type: String, default: undefined },
+      },
+      setup(props) {
+        return () => h("button", { class: "host-dataset-action", type: "button" }, `Host action: ${props.title}`);
+      },
+    });
+    const text = "The dataset is ready.\n\n![Order data](outputs/result.dataset.json)";
+    const message = assistantMessage(newMessage, liveRun, 1, text);
+    const run = makeRun(liveRun, "stopped", newMessage);
+    const chat = await mountRegisteredChat({
+      sessionId: registeredSession,
+      artifactActions: HostActions,
+      history: sid => tail(sid, {
+        messages: [message], runs: [run],
+        latestRun: { run, cursor: position(6), messages: [message], pendingMessages: [], pendingQuestions: [], artifacts: [] },
+      }),
+    });
+
+    await vi.waitFor(() => {
+      expect(chat.member().querySelector(".inline-artifact .host-dataset-action")?.textContent).toBe("Host action: Order data");
+    });
+  });
+
   it("keeps the created session after a refusal and sends a retry to that same session", async () => {
     let sends = 0;
     const newHistory = deferred<AgentSessionHistoryValue>();
@@ -928,6 +958,18 @@ describe("AgentChat registered member", () => {
     const payload = chat.complete.mock.calls[0]![0];
     expect(payload).toMatchObject({ sessionId: registeredSession, runId: liveRun, ok: false });
     expect(payload).not.toHaveProperty("artifacts");
+  });
+
+  it("carries host artifact actions through the panel chat host", () => {
+    const artifactActions = defineComponent({
+      props: {
+        artifact: { type: Object as PropType<RuntimeArtifact>, required: true },
+        title: { type: String, required: true },
+        caption: { type: String, default: undefined },
+      },
+      setup: () => () => null,
+    });
+    expect(createPanelChatHost("app-1", undefined, { artifactActions }, undefined, null).artifactActions).toBe(artifactActions);
   });
 
   it("uses authenticated host feedback, prefers the explicit port, and keeps preview without feedback", async () => {
