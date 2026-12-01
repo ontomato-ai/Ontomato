@@ -53,6 +53,9 @@ public class VectorResourceServiceImpl implements VectorResourceService {
 
 	@Override
 	public void rebuildIndex(String className, String attrName, String domainId) {
+		Map<String, Object> jsonRule = jsonRuleDao.query(domainId);
+		Map<String, Object> classDef = requireClassDef(className, jsonRule);
+		requireVectorAttr(classDef, attrName);
 		vectorResourceDao.rebuildIndex(className, attrName, domainId);
 	}
 
@@ -65,6 +68,7 @@ public class VectorResourceServiceImpl implements VectorResourceService {
 	public VectorResource saveAndAttach(VectorResource vectorResource, InputStream is, String suffix, String domainId) {
 		Map<String, Object> jsonRule = jsonRuleDao.query(domainId);
 		Map<String, Object> classDef = requireClassDef(vectorResource.getClassName(), jsonRule);
+		requireVectorAttr(classDef, vectorResource.getAttrName());
 		DataAdapter adapter = dataAdapterRegistry.create(businessConfigService.get(domainId), jsonRule);
 		return attachNew(vectorResource, is, suffix, domainId, null, classDef, adapter);
 	}
@@ -96,8 +100,14 @@ public class VectorResourceServiceImpl implements VectorResourceService {
 			} else if (resource.getClassName() == null || resource.getAttrName() == null || resource.getObjectId() == null) {
 				failures[i] = "className, attrName and objectId are required";
 			} else {
-				embeddable.add(i);
-				briefs.add(vectorResourceDao.replace(resource.getContent()));
+				try {
+					Map<String, Object> classDef = requireClassDef(resource.getClassName(), jsonRule);
+					requireVectorAttr(classDef, resource.getAttrName());
+					embeddable.add(i);
+					briefs.add(vectorResourceDao.replace(resource.getContent()));
+				} catch (IllegalArgumentException invalid) {
+					failures[i] = invalid.getMessage();
+				}
 			}
 		}
 		float[][] vectors = new float[batch.size()][];
@@ -190,6 +200,7 @@ public class VectorResourceServiceImpl implements VectorResourceService {
 	public void deleteAndDetach(String className, String attrName, String objectId, String path, String domainId) {
 		Map<String, Object> jsonRule = jsonRuleDao.query(domainId);
 		Map<String, Object> classDef = requireClassDef(className, jsonRule);
+		requireVectorAttr(classDef, attrName);
 
 		BusinessConfig businessConfig = businessConfigService.get(domainId);
 		DataAdapter adapter = dataAdapterRegistry.create(businessConfig, jsonRule);
@@ -221,6 +232,9 @@ public class VectorResourceServiceImpl implements VectorResourceService {
 	}
 
 	private Map<String, Object> requireClassDef(String className, Map<String, Object> jsonRule) {
+		if (className == null || className.isBlank()) {
+			throw new IllegalArgumentException("className is required");
+		}
 		List<Map<String, Object>> classDefs = jsonRule != null ? (List<Map<String, Object>>) jsonRule.get("classDef") : null;
 		if (classDefs != null) {
 			for (Map<String, Object> cd : classDefs) {
@@ -230,6 +244,25 @@ public class VectorResourceServiceImpl implements VectorResourceService {
 			}
 		}
 		throw new IllegalArgumentException("classDef not found for className: " + className);
+	}
+
+	@SuppressWarnings("unchecked")
+	private void requireVectorAttr(Map<String, Object> classDef, String attrName) {
+		if (attrName == null || attrName.isBlank()) {
+			throw new IllegalArgumentException("attrName is required");
+		}
+		List<Map<String, Object>> attrs = classDef != null ? (List<Map<String, Object>>) classDef.get("attrs") : null;
+		if (attrs != null) {
+			for (Map<String, Object> attr : attrs) {
+				if (attrName.equals(attr.get("name"))
+						&& "vector".equals(attr.get("type"))
+						&& (attr.get("enable") == null || Boolean.TRUE.equals(attr.get("enable")))) {
+					return;
+				}
+			}
+		}
+		throw new IllegalArgumentException(
+				"attrName is not an enabled vector attribute of class " + classDef.get("className") + ": " + attrName);
 	}
 
 	private void writeObjectVectorAttr(DataAdapter adapter, Map<String, Object> classDef, String attrName,
