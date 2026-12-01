@@ -68,6 +68,7 @@ function panelFixture(options: {
   config?: DirectProjection["config"];
   data?: MemberDataState;
   writes?: Pick<PanelInstanceOptions, "operations" | "confirmOperation">;
+  text?: (key: string) => string;
 } = {}) {
   const stateType = options.filter
     ? { kind: "scalar", type: "string" } as const
@@ -112,11 +113,12 @@ function panelFixture(options: {
       runNow: { operation: { kind: "PlatformOperation", id: runNow }, target: { row: true }, params: { title: { row: "label" } } },
     },
   };
+  const text = options.text ?? ((key: string) => key);
   const instance = createPanelInstance(manifest, {
     pageKey: "schedules",
     url: () => "/schedules",
     label: () => "Scheduled tasks",
-    text: key => key,
+    text,
     readProjection: async () => projection,
     ...noOperations,
     ...options.writes,
@@ -137,7 +139,7 @@ function panelFixture(options: {
     operations: computed(() => ops.value),
   };
   const provide = {
-    [panelContextKey as symbol]: { instance, manifest, t: (key: string) => key, notify: vi.fn() },
+    [panelContextKey as symbol]: { instance, manifest, t: text, notify: vi.fn() },
     [panelMemberKey as symbol]: () => member,
   };
   return { instance, data, provide };
@@ -242,6 +244,25 @@ it("preserves the default summary groups, counts, and resolve binding", async ()
   await click(child(view, '[data-testid="scheduled-task-resolve"]'));
   expect(instance.state.values.value.resolved).toEqual({ className: SCHEDULED_TASK, primaryKey: task.primaryKey });
   expect(resolve.mock.calls[0]?.[0]?.id).toBe(task.primaryKey);
+});
+
+it("resolves the configured empty text through panel messages in both presentations", () => {
+  const text = (key: string) => key === "empty.tasks" ? "暂无定时任务。" : key;
+  const summaryFixture = panelFixture({
+    data: { status: "ready", value: [] },
+    text,
+  });
+  const summary = draw(ScheduledTaskSummaryList, () => ({ emptyText: "empty.tasks" }), summaryFixture.provide);
+  expect(child(summary, ".sdk-sts-empty").textContent).toBe("暂无定时任务。");
+  expect(summary.textContent).not.toContain("empty.tasks");
+
+  const cardsFixture = panelFixture({
+    data: { status: "ready", value: [] },
+    text,
+  });
+  const cards = draw(ScheduledTaskSummaryList, () => ({ presentation: "cards", emptyText: "empty.tasks" }), cardsFixture.provide);
+  expect(child(cards, '[data-state="empty"]').textContent).toContain("暂无定时任务。");
+  expect(cards.textContent).not.toContain("empty.tasks");
 });
 
 it("shows application identity, schedule, revision and recent run, and separates selection from expanding details", async () => {
