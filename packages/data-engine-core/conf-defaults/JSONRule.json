@@ -3,7 +3,7 @@
 	],
 	"relationship_rule":{
 	},
-	"classDef":[ 
+	"classDef":[
 	],
-	"datasetdesc":"This dataset builds a complete object model for hospital space management, covering 10 core classes such as hospital, campus, building, floor, room and personnel. By clearly defining hierarchical containment relationships and attribute fields, it realizes structured spatial management from campus to room, and associates the using department, managing personnel and personnel information, supporting refined analysis of space resources and personnel allocation."
+	"datasetdesc":"No ontology or dataset has been configured for this domain yet."
 }
