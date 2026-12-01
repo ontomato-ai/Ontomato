@@ -1,6 +1,6 @@
 import type { z } from "zod";
 import { localizedApplicationText } from "@ontomato/contracts/application-metadata";
-import { dashboardCardKind, dashboardCardPrimaryKey, type DashboardCardKind, type MetricReferenceEntry } from "@ontomato/contracts/dashboard";
+import { dashboardCardPrimaryKey, type DashboardCardKind, type MetricReferenceEntry } from "@ontomato/contracts/dashboard";
 import type { PanelRecord } from "@ontomato/contracts/panel-projection";
 import { favoriteTargetGroupSchema, type FavoriteTargetGroup, type HomePinnedObject } from "@ontomato/contracts/platform-home";
 import { applicationRootPath, isPanelApplication } from "@ontomato/contracts/platform-identity";
@@ -285,10 +285,10 @@ async function selectFollowedDashboardCards(
     const allCharts = detail.groups.flatMap(g => g.charts);
     const allTables = detail.groups.flatMap(g => g.tables ?? []);
     const allWide = [...allCharts, ...allTables];
-    const cardsById = new Map<string, MetricReferenceEntry>([
-      ...allMetrics.map(card => [card.id, card] as const),
-      ...allCharts.map(card => [card.id, card] as const),
-      ...allTables.map(card => [card.id, card] as const),
+    const cardsById = new Map<string, { entry: MetricReferenceEntry; kind: DashboardCardKind }>([
+      ...allMetrics.map(entry => [entry.id, { entry, kind: "metric" as const }] as const),
+      ...allCharts.map(entry => [entry.id, { entry, kind: "chart" as const }] as const),
+      ...allTables.map(entry => [entry.id, { entry, kind: "table" as const }] as const),
     ]);
     const chosenIds = explicitIds.length > 0
       ? explicitIds
@@ -297,12 +297,12 @@ async function selectFollowedDashboardCards(
           ...allWide.slice(0, DEFAULT_PREVIEW_CHARTS_PER_BOARD).map(c => c.id),
         ];
     for (const cardId of chosenIds) {
-      const entry = cardsById.get(cardId);
-      if (!entry) {
+      const matched = cardsById.get(cardId);
+      if (!matched) {
         if (explicitIds.length > 0) missingCount += 1;
         continue;
       }
-      const kind = dashboardCardKind(entry);
+      const { entry, kind } = matched;
       const item: SelectedPreviewEntry = {
         dashboardId,
         dashboardName: detail.name,
