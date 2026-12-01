@@ -43,6 +43,10 @@ map $request_uri $app_request {
   default 0;
   ~^${PUBLIC_BASE_PATH}/apps(?:/|\?|$) 1;
 }
+map $request_uri $identity_plugin_request {
+  default 0;
+  ~^${PUBLIC_BASE_PATH}/identity-plugins(?:/|\?|$) 1;
+}
 
 map $request_uri $legacy_page_redirect {
   default "";
@@ -115,12 +119,51 @@ server {
     proxy_ssl_trusted_certificate /etc/ssl/certs/ca-certificates.crt;
     add_header Cache-Control "no-store" always;
   }
+  # Redirect-login identity plugins share the platform origin; Java authorizes each plugin prefix
+  # and locks upstream traffic to /v1/redirect/* while scoping plugin cookies under that prefix.
+  location = /_identity_plugin_route {
+    internal;
+    proxy_pass http://$java/internal/identity-plugins/route;
+    proxy_pass_request_body off;
+    proxy_pass_request_headers off;
+    proxy_set_header Content-Length "";
+    proxy_set_header X-Identity-Plugin-Request-Uri $request_uri;
+    proxy_set_header X-Forwarded-Prefix "${PUBLIC_BASE_PATH}";
+  }
+  location ~ ^${PUBLIC_BASE_PATH}/identity-plugins/ {
+    auth_request /_identity_plugin_route;
+    auth_request_set $identity_plugin_upstream $upstream_http_x_identity_plugin_upstream;
+    auth_request_set $identity_plugin_proxy_path $upstream_http_x_identity_plugin_proxy_path;
+    auth_request_set $identity_plugin_prefix $upstream_http_x_identity_plugin_prefix;
+    auth_request_set $identity_plugin_cookie_path $upstream_http_x_identity_plugin_cookie_path;
+    proxy_set_header Host $public_host;
+    proxy_set_header X-Forwarded-Host $public_host;
+    proxy_set_header X-Forwarded-Proto $public_proto;
+    proxy_set_header X-Forwarded-Prefix $identity_plugin_prefix;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header Accept-Language $request_language;
+    proxy_set_header X-Ontomato-Contract-Version "";
+    proxy_set_header X-Ontomato-Plugin-Id "";
+    proxy_set_header X-Ontomato-Timestamp "";
+    proxy_set_header X-Ontomato-Nonce "";
+    proxy_set_header X-Ontomato-Signature "";
+    proxy_set_header tk "";
+    proxy_set_header x-api-key "";
+    proxy_cookie_path ~^/.*$ $identity_plugin_cookie_path;
+    proxy_pass $identity_plugin_upstream$identity_plugin_proxy_path;
+    proxy_ssl_server_name on;
+    proxy_ssl_verify on;
+    proxy_ssl_trusted_certificate /etc/ssl/certs/ca-certificates.crt;
+    add_header Cache-Control "no-store" always;
+  }
   # The browser carries the original fragment across this redirect. Only the SPA maps page names.
   location = ${PUBLIC_BASE_PATH}/login.html {
     return 302 "${PUBLIC_BASE_PATH}/#/login$is_args$args";
   }
   location / {
     if ($app_request = 1) { return 403; }
+    if ($identity_plugin_request = 1) { return 403; }
     if ($legacy_page_redirect != "") { return 302 $legacy_page_redirect; }
     if ($gateway_target = "") { return 404; }
     proxy_pass $gateway_target;
