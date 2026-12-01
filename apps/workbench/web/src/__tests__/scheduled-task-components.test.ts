@@ -216,6 +216,8 @@ const task = {
     stateLabel: "Paused by the owner",
     enabled: true,
     revision: 42,
+    executorId: "member-42",
+    executorName: "Ada Executor",
     frequency: "0 8 * * *",
     nextRunAt: "2026-11-26T00:00:00Z",
     pauseReason: "The import definition changed",
@@ -265,7 +267,7 @@ it("resolves the configured empty text through panel messages in both presentati
   expect(cards.textContent).not.toContain("empty.tasks");
 });
 
-it("shows application identity, schedule, revision and recent run, and separates selection from expanding details", async () => {
+it("shows application identity, schedule, executor display name and recent run, and separates selection from expanding details", async () => {
   const { instance, provide } = panelFixture({
     data: { status: "ready", value: { rows: [task, otherTask], total: 2 } },
     config: { presentation: "cards" },
@@ -278,7 +280,8 @@ it("shows application identity, schedule, revision and recent run, and separates
   expect(card.textContent).toContain(task.label);
   expect(card.textContent).toContain(task.fields.settings);
   expect(card.textContent).toContain(task.fields.frequency);
-  expect(card.textContent).toContain(String(task.fields.revision));
+  expect(card.textContent).toContain(task.fields.executorName);
+  expect(card.textContent).not.toContain(`#${task.fields.revision}`);
   expect(view.textContent).toContain(otherTask.fields.lastRunSummary);
   const details = child(card, "button[aria-expanded]");
   expect(details.getAttribute("aria-expanded")).toBe("false");
