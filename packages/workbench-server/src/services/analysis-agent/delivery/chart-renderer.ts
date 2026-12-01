@@ -23,6 +23,24 @@ export async function renderChartOptionToDataUrl(option: Record<string, any>, th
   return `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`;
 }
 
+/** Rasterize the generated chart for Markdown renderers that only accept raster data images. */
+export async function renderChartOptionToPngDataUrl(option: Record<string, any>, theme: Record<string, unknown>): Promise<string> {
+  const svg = await renderChartOptionToDataUrl(option, theme);
+  const page = await (await getBrowser()).newPage({ deviceScaleFactor: 2 });
+  try {
+    await page.route("**/*", route => route.abort());
+    await page.setContent(`<img src="${svg}" width="${CHART_VIEWPORT_WIDTH}" height="${CHART_VIEWPORT_HEIGHT}">`);
+    const image = page.locator("img");
+    if (!await image.evaluate((element: HTMLImageElement) => element.naturalWidth)) {
+      throw new Error("Could not render the chart image");
+    }
+    const png = await image.screenshot({ type: "png" });
+    return `data:image/png;base64,${png.toString("base64")}`;
+  } finally {
+    await page.close();
+  }
+}
+
 let chartRuntimeScriptPromise: Promise<string> | null = null;
 
 async function getChartRuntimeScript() {

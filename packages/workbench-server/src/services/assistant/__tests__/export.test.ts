@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { exportMarkdown } from "../export";
-import { renderChartHtmlToDataUrl, renderChartOptionToDataUrl } from "../../analysis-agent/delivery/chart-renderer";
+import { renderChartHtmlToDataUrl, renderChartOptionToPngDataUrl } from "../../analysis-agent/delivery/chart-renderer";
 
 const owner = { userId: "user-a", domainId: "domain-a" };
 // The current run and the historical run hold different bytes at the same path: a resolver that
@@ -23,7 +23,7 @@ vi.mock("../service", () => ({
 }));
 vi.mock("../../analysis-agent/delivery/chart-renderer", () => ({
   renderChartHtmlToDataUrl: vi.fn(),
-  renderChartOptionToDataUrl: vi.fn(),
+  renderChartOptionToPngDataUrl: vi.fn(),
 }));
 
 const chartFile = (source: Array<Record<string, unknown>>) => JSON.stringify({
@@ -37,7 +37,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   source.mockReset().mockResolvedValue({ retrievalId: "verified-source" });
   vi.mocked(renderChartHtmlToDataUrl).mockResolvedValue("data:image/png;base64,legacy");
-  vi.mocked(renderChartOptionToDataUrl).mockResolvedValue("data:image/svg+xml;base64,chart");
+  vi.mocked(renderChartOptionToPngDataUrl).mockResolvedValue("data:image/png;base64,chart");
 });
 
 describe("assistant report export references", () => {
@@ -48,7 +48,7 @@ describe("assistant report export references", () => {
       recipe: { kind: "package", package: { historical: true } },
     });
     const markdown = await exportMarkdown("session", "historical-run", "[Data](outputs/old.dataset.json)", owner);
-    expect(markdown).toContain('"count":42');
+    expect(markdown).toContain("| Count |\n| --- |\n| 42 |");
     expect(markdown).toContain("Only the first row");
     expect(markdown).not.toContain("recipe");
     expect(source).toHaveBeenCalledWith("session", "historical-run:outputs/old.dataset.json", owner);
@@ -98,8 +98,8 @@ describe("assistant chart file export", () => {
       undefined,
       "de-DE",
     );
-    expect(markdown).toBe("![Rate](data:image/svg+xml;base64,chart)");
-    const option = vi.mocked(renderChartOptionToDataUrl).mock.calls[0][0];
+    expect(markdown).toBe("![Rate](data:image/png;base64,chart)");
+    const option = vi.mocked(renderChartOptionToPngDataUrl).mock.calls[0][0];
     expect(option.series[0].label.formatter({ name: "A", value: 0.25 })).toContain("25,0%");
   });
 
@@ -113,7 +113,7 @@ describe("assistant chart file export", () => {
     );
     expect(markdown).toContain("unavailable");
     expect(markdown).toContain("value");
-    expect(renderChartOptionToDataUrl).not.toHaveBeenCalled();
+    expect(renderChartOptionToPngDataUrl).not.toHaveBeenCalled();
   });
 
   it("still renders a stored plain option as it was saved", async () => {

@@ -1,6 +1,6 @@
 import { type AssistantOwner } from "./store";
 import { assistantService } from "./service";
-import { renderChartHtmlToDataUrl, renderChartOptionToDataUrl } from "../analysis-agent/delivery/chart-renderer";
+import { renderChartHtmlToDataUrl, renderChartOptionToPngDataUrl } from "../analysis-agent/delivery/chart-renderer";
 import { exportChartOption } from "../analysis-agent/delivery/chart-export";
 import { HttpError } from "../../utils/errors";
 import { chartBrandColors } from "@ontomato/contracts/chart-presentation";
@@ -9,6 +9,18 @@ import { datasetPayloadSchema } from "@ontomato/contracts/data-retrieval";
 
 // Export immutable result cells without requiring a historical recipe to be executable today.
 const exportDatasetSchema = datasetPayloadSchema.innerType().pick({ title: true, columns: true, rows: true, truncation: true }).strip();
+
+function datasetTable(columns: { key: string; label?: string | null }[], rows: Record<string, unknown>[]) {
+  if (!columns.length) return "";
+  const cell = (value: unknown) => (typeof value === "object" && value !== null ? JSON.stringify(value) : String(value ?? ""))
+    .replace(/&/g, "&amp;").replace(/[\\|`*_~<>\[\]]/g, character => `&#${character.charCodeAt(0)};`).replace(/[\r\n]+/g, " ");
+  const line = (cells: string[]) => `| ${cells.join(" | ")} |`;
+  return [
+    line(columns.map(column => cell(column.label || column.key))),
+    line(columns.map(() => "---")),
+    ...rows.map(row => line(columns.map(column => cell(row[column.key])))),
+  ].join("\n");
+}
 /** Resolve file references from the owning run before passing content to existing export renderers. */
 export async function exportMarkdown(
   sessionId: string,
@@ -39,7 +51,7 @@ export async function exportMarkdown(
       if (file && typeof file === "object" && !Array.isArray(file) && "ontomato" in file) {
         const built = exportChartOption(file, { theme, height: 500, width: 1000, locale });
         rendered = built.ok
-          ? `![${match[2]}](${await renderChartOptionToDataUrl(built.option, theme)})`
+          ? `![${match[2]}](${await renderChartOptionToPngDataUrl(built.option, theme)})`
           : `> ${match[2] || "Chart"} unavailable: ${built.reason}`;
       } else {
         // A stored plain ECharts option is drawn as it was saved.
@@ -52,7 +64,8 @@ export async function exportMarkdown(
     else if (a.path.endsWith(".dataset.json")) {
       await assistantService.datasetSource(sessionId, a.id, owner);
       const payload = exportDatasetSchema.parse(JSON.parse(bytes.toString()));
-      rendered = `${payload.title}\n\n${payload.truncation?.truncationHint ?? ""}\n\n${JSON.stringify({ columns: payload.columns, rows: payload.rows })}`;
+      rendered = [payload.title, payload.truncation?.truncationHint, datasetTable(payload.columns, payload.rows)]
+        .filter(Boolean).join("\n\n");
     } else if (a.path.endsWith(".md"))
       rendered = await exportMarkdown(
         sessionId,
