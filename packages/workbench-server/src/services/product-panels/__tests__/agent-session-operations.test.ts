@@ -444,7 +444,7 @@ it("downloads a PDF from the registered report operation with its selected sessi
 
 it("returns the new dashboard identity or the report owner's refusal", async () => {
   const artifactId = id(20), name = "Sales", dashboard = { id: id(21), name };
-  const create = vi.spyOn(await import("../../assistant/report-actions"), "createDashboardFromReport").mockResolvedValueOnce(dashboard)
+  const create = vi.spyOn(await import("../../assistant/report-actions"), "createDashboardFromResults").mockResolvedValueOnce(dashboard)
     .mockRejectedValueOnce(new HttpError(422, "No source", "REPORT_NO_DASHBOARD_SOURCES"));
   const parameters = { artifactId, name: " Sales " };
   const success = await prepare("createReportDashboard", parameters);
@@ -454,9 +454,34 @@ it("returns the new dashboard identity or the report owner's refusal", async () 
       affected: { objects: [{ objectType: DASHBOARD, primaryKey: dashboard.id }] },
     },
   });
-  expect(create).toHaveBeenCalledWith(sessionId, artifactId, name, owner, expect.any(Object));
+  expect(create).toHaveBeenCalledWith(sessionId, [artifactId], name, owner, expect.any(Object));
   const denied = await prepare("createReportDashboard", parameters);
   expect(await dispatch(denied.intentId)).toMatchObject({ outcome: { kind: "refusal", code: "REPORT_NO_DASHBOARD_SOURCES" } });
+});
+
+it("preserves skippedCharts and returns a localized refusal when chart data sources are missing", async () => {
+  const artifactId = id(20), relatedArtifactId = id(22), name = "Sales";
+  const dashboard = { id: id(21), name, skippedCharts: 2 };
+  const create = vi.spyOn(await import("../../assistant/report-actions"), "createDashboardFromResults")
+    .mockResolvedValueOnce(dashboard)
+    .mockRejectedValueOnce(new HttpError(422, "No chart has a reusable data source", "METRIC_REFERENCE_REQUIRED"));
+  const parameters = { artifactId, relatedArtifactIds: [relatedArtifactId], name: " Sales " };
+  const success = await prepare("createReportDashboard", parameters);
+  expect(await dispatch(success.intentId)).toMatchObject({
+    outcome: {
+      kind: "success", data: dashboard, created: { objectType: DASHBOARD, primaryKey: dashboard.id },
+      affected: { objects: [{ objectType: DASHBOARD, primaryKey: dashboard.id }] },
+    },
+  });
+  expect(create).toHaveBeenCalledWith(sessionId, [artifactId, relatedArtifactId], name, owner, expect.any(Object));
+  const missingSource = await prepare("createReportDashboard", parameters);
+  expect(await dispatch(missingSource.intentId)).toMatchObject({
+    outcome: {
+      kind: "refusal",
+      code: "METRIC_REFERENCE_REQUIRED",
+      message: en["dashboard.datasetSourceUnavailable"],
+    },
+  });
 });
 
 it("answers by the original question reference and accepts a receipt without a new run", async () => {
