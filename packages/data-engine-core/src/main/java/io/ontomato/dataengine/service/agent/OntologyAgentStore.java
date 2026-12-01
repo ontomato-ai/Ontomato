@@ -53,7 +53,7 @@ CREATE TABLE IF NOT EXISTS ontology_agent_runs (
   caller_id uuid REFERENCES ontology_retrieval_callers(id), external boolean NOT NULL,
   dataset_ids jsonb NOT NULL DEFAULT '[]', observed_state jsonb, decision_revision integer NOT NULL,
   qc_id uuid, qc_admitted boolean NOT NULL DEFAULT false, cancel_requested boolean NOT NULL DEFAULT false, cancel_confirmed boolean NOT NULL DEFAULT false, created_at timestamptz NOT NULL DEFAULT now(),
-  runtime_admitted boolean NOT NULL DEFAULT true, admission_error text, result_after bigint NOT NULL DEFAULT 0, language text);
+  runtime_admitted boolean NOT NULL DEFAULT true, admission_error text, result_after bigint NOT NULL DEFAULT 0, language text, pending_change_kind text);
 CREATE TABLE IF NOT EXISTS ontology_retrieval_deliveries (
   seq bigserial PRIMARY KEY, run_id uuid NOT NULL REFERENCES ontology_agent_runs(id),
   source text NOT NULL, source_id uuid NOT NULL, data jsonb NOT NULL,
@@ -98,6 +98,10 @@ CREATE INDEX IF NOT EXISTS ontology_knowledge_submissions_knowledge ON ontology_
     jdbc.execute("CREATE INDEX IF NOT EXISTS ontology_agent_runs_quality_reply ON ontology_agent_runs((quality_adoption->>'replyRunId')) WHERE quality_adoption IS NOT NULL");
     jdbc.execute("CREATE INDEX IF NOT EXISTS ontology_agent_runs_caller ON ontology_agent_runs(caller_id) WHERE input_hash<>''");
     jdbc.execute("CREATE INDEX IF NOT EXISTS ontology_agent_runs_channel_root ON ontology_agent_runs((request->>'rootRunId')) WHERE input_hash<>''");
+    // Pending runtime change signal ('progress' or 'delivery'). Each run emits at most one progress (monotonic
+    // runtime_admitted flip) and one delivery (UNIQUE on ontology_retrieval_deliveries), with delivery superseding progress.
+    jdbc.execute("ALTER TABLE ontology_agent_runs ADD COLUMN IF NOT EXISTS pending_change_kind text");
+    jdbc.execute("CREATE INDEX IF NOT EXISTS ontology_agent_runs_pending_change ON ontology_agent_runs(created_at,id) WHERE pending_change_kind IS NOT NULL");
   }
 
   public void recordKnowledgeSubmission(String knowledgeId, io.ontomato.dataengine.core.bean.User creator,

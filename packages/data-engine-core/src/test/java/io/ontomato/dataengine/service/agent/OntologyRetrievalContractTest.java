@@ -1106,6 +1106,64 @@ class OntologyRetrievalContractTest {
     assertThrows(AgentHttpException.class, () -> retrieval.adoptQuality(retrievalId, run, foreign, List.of(output), owner));
   }
 
+  @Test
+  void persistsAndRedeliversRuntimeChangeSignalsWithoutBlockingGrantRevocation() throws Exception {
+    var runtimeMock = mock(AgentRuntimeClient.class);
+    var realChanges = new AgentChannelChanges(store, runtimeMock, "http://127.0.0.1:1", "svc-token",
+        java.time.Clock.systemUTC(), 10, 3_000L, 0L, 0L, 180_000L);
+    var realResults = new RetrievalResults(store, realChanges);
+    org.springframework.test.util.ReflectionTestUtils.setField(retrieval, "results", realResults);
+    org.springframework.test.util.ReflectionTestUtils.setField(retrieval, "changes", realChanges);
+
+    String retrievalId = id(), run = id();
+    store.createSession(retrievalId, owner, OntologyAgentStore.RETRIEVER, true);
+    store.admit(retrievalId, run, owner, JSONObject.of("question", "Sales?", "classNames", List.of("/sales")),
+        JSONObject.of("question", "Sales?", "agentChannel", true), null, false, 60, null, false, "en");
+    store.update("UPDATE ontology_agent_runs SET runtime_admitted=false WHERE id=?", OntologyAgentStore.uuid(run));
+    String token = grants.issue(owner.userId(), owner.domainId(), "retrieval-exploration", run,
+        System.currentTimeMillis() + 300_000L, List.of("/sales"), null);
+    assertDoesNotThrow(() -> grants.verifyRequest(token, run, "GET", "/ontology/query/overview"));
+
+    // Simulate runtime outage during delivery publication inside reconcile().
+    when(runtimeMock.json(eq(owner.domainId()), eq(run), eq("/v1/channel/runs/" + run + "/changed"),
+        eq("POST"), any(), isNull()))
+        .thenThrow(new AgentHttpException(503, "DEPENDENCY_UNAVAILABLE", "Runtime unavailable"));
+
+    var stoppedSnapshot = JSONObject.of(
+        "run", JSONObject.of("id", run, "status", "stopped", "stopReason", "stop", "answerMessageId", "m1"),
+        "messages", JSONArray.of(JSONObject.of("id", "m1", "message",
+            JSONObject.of("role", "assistant", "content", JSONArray.of(JSONObject.of("type", "text", "text", "Done"))))),
+        "artifacts", new JSONArray());
+    assertDoesNotThrow(() -> retrieval.reconcile(retrievalId, run, owner, stoppedSnapshot));
+
+    // Grant revocation must still execute and pending_change_kind must stay persisted as 'delivery'.
+    assertThrows(Exception.class, () -> grants.verifyRequest(token, run, "GET", "/ontology/query/overview"));
+    assertEquals("delivery", store.run(retrievalId, run, owner).getString("pending_change_kind"));
+
+    // Progress flip must not overwrite an existing 'delivery' marker.
+    store.update("UPDATE ontology_agent_runs SET runtime_admitted=true,"
+        + " pending_change_kind=COALESCE(pending_change_kind,'progress') WHERE id=? AND NOT runtime_admitted",
+        OntologyAgentStore.uuid(run));
+    assertEquals("delivery", store.run(retrievalId, run, owner).getString("pending_change_kind"));
+
+    // A stale progress success must not clear 'delivery'.
+    reset(runtimeMock);
+    when(runtimeMock.json(eq(owner.domainId()), eq(run), eq("/v1/channel/runs/" + run + "/changed"),
+        eq("POST"), eq(JSONObject.of("kind", "progress")), isNull()))
+        .thenReturn(JSONObject.of("accepted", true));
+    realChanges.run(retrievalId, run, owner, "progress");
+    assertEquals("delivery", store.run(retrievalId, run, owner).getString("pending_change_kind"));
+
+    // Once runtime recovers, recovery redelivers 'delivery' and clears pending_change_kind.
+    when(runtimeMock.json(eq(owner.domainId()), eq(run), eq("/v1/channel/runs/" + run + "/changed"),
+        eq("POST"), eq(JSONObject.of("kind", "delivery")), isNull()))
+        .thenReturn(JSONObject.of("accepted", true));
+    realChanges.deliverPendingRunChanges();
+    assertNull(store.run(retrievalId, run, owner).getString("pending_change_kind"));
+    verify(runtimeMock).json(eq(owner.domainId()), eq(run), eq("/v1/channel/runs/" + run + "/changed"),
+        eq("POST"), eq(JSONObject.of("kind", "delivery")), isNull());
+  }
+
   @AfterEach
   void cleanup() throws Exception {
     if (retrieval != null) retrieval.shutdown();

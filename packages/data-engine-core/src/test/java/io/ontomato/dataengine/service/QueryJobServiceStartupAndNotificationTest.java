@@ -343,7 +343,7 @@ class QueryJobServiceStartupAndNotificationTest {
   }
 
   @Test
-  void runtimeRunChangeStillThrowsWhenRuntimeIsUnreachable() throws Exception {
+  void runtimeRunChangeDoesNotThrowWhenRuntimeIsUnreachable() throws Exception {
     int deadRuntime = unreachablePort();
     var store = mock(OntologyAgentStore.class);
     String sessionId = UUID.randomUUID().toString();
@@ -357,8 +357,8 @@ class QueryJobServiceStartupAndNotificationTest {
         new AgentChannelChanges(
             store, runtime, "http://127.0.0.1:" + unreachablePort(), "svc-token");
 
-    assertThrows(
-        IllegalStateException.class, () -> changes.run(sessionId, runId, OWNER, "delivery"));
+    assertDoesNotThrow(() -> changes.run(sessionId, runId, OWNER, "delivery"));
+    verify(store, never()).update(contains("pending_change_kind=NULL"), any(), any());
   }
 
   private static final class JobLedger extends JdbcTemplate {
