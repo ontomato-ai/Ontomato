@@ -24,12 +24,13 @@ class DataAdapterRegistryTest {
 		try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()) {
 			context.getDefaultListableBeanFactory().setAllowCircularReferences(false);
 			context.registerBean(DataRagConfig.class, DataRagConfig::new);
-			context.register(DataAdapterRegistry.class, MultiDataSourceAdapterProvider.class);
+			context.register(DataAdapterRegistry.class);
 			context.refresh();
 
 			DataAdapterRegistry registry = context.getBean(DataAdapterRegistry.class);
-			MultiDataSourceAdapterProvider multi = context.getBean(MultiDataSourceAdapterProvider.class);
-			assertSame(multi, registry.provider("multi"));
+			DataAdapterProvider provider = registry.provider("multi");
+			assertTrue(provider instanceof MultiDataSourceAdapterProvider, provider.getClass().getName());
+			MultiDataSourceAdapterProvider multi = (MultiDataSourceAdapterProvider) provider;
 			assertSame(multi, multi.registry.provider("multi"));
 		}
 	}
@@ -110,6 +111,7 @@ class DataAdapterRegistryTest {
 
 		IllegalArgumentException failure = assertThrows(IllegalArgumentException.class, () -> registry.create(businessConfig, null));
 		assertTrue(failure.getMessage().contains("m3"), failure.getMessage());
-		assertTrue(failure.getMessage().contains("Data adapter not installed in this edition"), failure.getMessage());
+		assertTrue(failure.getMessage().contains("not installed"), failure.getMessage());
+		assertTrue(failure.getMessage().contains("plugin API version"), failure.getMessage());
 	}
 }

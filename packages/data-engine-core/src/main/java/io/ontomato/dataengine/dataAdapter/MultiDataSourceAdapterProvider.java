@@ -3,31 +3,29 @@ package io.ontomato.dataengine.dataAdapter;
 import java.util.List;
 import java.util.Map;
 
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.context.annotation.Lazy;
-import org.springframework.stereotype.Component;
-
 import io.ontomato.dataengine.config.BusinessConfig;
 import io.ontomato.dataengine.config.DataRagConfig;
 
 /**
  * The {@code multi} data adapter type: one domain spread over several data sources.
  *
- * <p>Installed by the engine itself (it is not a database driver), so it lives in data-engine-core
- * rather than an adapter module. It declares no connection fields — its sources and their connections
- * come from {@code businessConfig.multiDataSource} — and it needs the registry to build its delegates,
- * which is why it overrides the business-config {@code create} instead of the single-connection one.</p>
+ * <p>Installed directly by {@link DataAdapterRegistry} (it is an engine-level coordinator rather than
+ * a database driver), so it lives in data-engine-core rather than an adapter module. It declares no
+ * connection fields — its sources and their connections come from {@code businessConfig.multiDataSource}
+ * — and it needs the registry to build its delegates, which is why it overrides the business-config
+ * {@code create} instead of the single-connection one.</p>
  */
-@Component
 public class MultiDataSourceAdapterProvider implements DataAdapterProvider {
 
-	/**
-	 * Resolve the registry only when creating a multi-source adapter, after all providers are registered.
-	 * Package-private so tests in this package can also wire a registry directly.
-	 */
-	@Autowired
-	@Lazy
+	/** Package-private so tests in this package can also wire a registry directly. */
 	DataAdapterRegistry registry;
+
+	public MultiDataSourceAdapterProvider() {
+	}
+
+	public MultiDataSourceAdapterProvider(DataAdapterRegistry registry) {
+		this.registry = registry;
+	}
 
 	@Override
 	public String type() {

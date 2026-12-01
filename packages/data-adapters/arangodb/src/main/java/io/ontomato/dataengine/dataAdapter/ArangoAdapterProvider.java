@@ -3,11 +3,8 @@ package io.ontomato.dataengine.dataAdapter;
 import java.util.List;
 import java.util.Map;
 
-import org.springframework.stereotype.Component;
-
 import io.ontomato.dataengine.config.DataRagConfig;
 
-@Component
 public class ArangoAdapterProvider implements DataAdapterProvider {
 
 	@Override

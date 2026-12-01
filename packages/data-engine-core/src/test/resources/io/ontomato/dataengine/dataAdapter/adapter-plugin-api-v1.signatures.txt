@@ -1,0 +1,193 @@
+# Pinned public contract signatures for DataAdapterPluginApi.VERSION = 1
+io.ontomato.dataengine.dataAdapter.ConfigurationProblem | CTOR | public (java.lang.String, java.lang.String)
+io.ontomato.dataengine.dataAdapter.ConfigurationProblem | METHOD | public final boolean equals(java.lang.Object)
+io.ontomato.dataengine.dataAdapter.ConfigurationProblem | METHOD | public final int hashCode()
+io.ontomato.dataengine.dataAdapter.ConfigurationProblem | METHOD | public final java.lang.String toString()
+io.ontomato.dataengine.dataAdapter.ConfigurationProblem | METHOD | public java.lang.String detail()
+io.ontomato.dataengine.dataAdapter.ConfigurationProblem | METHOD | public java.lang.String path()
+io.ontomato.dataengine.dataAdapter.DataAdapter | METHOD | public abstract com.alibaba.fastjson2.JSONArray queryVectorAttr(java.util.Map<java.lang.String, java.lang.Object>, java.lang.String, java.lang.String) throws java.lang.Exception
+io.ontomato.dataengine.dataAdapter.DataAdapter | METHOD | public abstract java.lang.String executeDsl(java.lang.String, java.lang.String, io.ontomato.dataengine.dataAdapter.DslExecutionMode, java.util.List<java.lang.String>) throws java.lang.Exception
+io.ontomato.dataengine.dataAdapter.DataAdapter | METHOD | public abstract java.lang.String getSampleDataFileName(java.lang.String, java.lang.String)
+io.ontomato.dataengine.dataAdapter.DataAdapter | METHOD | public abstract java.lang.String querySampleDataByClassName(java.lang.String, java.util.List<java.lang.String>)
+io.ontomato.dataengine.dataAdapter.DataAdapter | METHOD | public abstract java.lang.String sandboxClassName(java.lang.String, java.lang.String)
+io.ontomato.dataengine.dataAdapter.DataAdapter | METHOD | public abstract java.lang.String sandboxObjectId(java.lang.String, java.lang.String)
+io.ontomato.dataengine.dataAdapter.DataAdapter | METHOD | public abstract java.sql.Connection openConnection() throws java.sql.SQLException
+io.ontomato.dataengine.dataAdapter.DataAdapter | METHOD | public abstract java.util.Map<java.lang.String, java.lang.Object> query(com.alibaba.fastjson2.JSONObject, java.lang.String, java.lang.String, io.ontomato.dataengine.dao.VectorResourceDao, io.ontomato.dataengine.config.DataRagConfig) throws java.lang.Exception
+io.ontomato.dataengine.dataAdapter.DataAdapter | METHOD | public abstract void createClass(java.lang.String, java.util.Map<java.lang.String, java.lang.Object>)
+io.ontomato.dataengine.dataAdapter.DataAdapter | METHOD | public abstract void createEdge(java.lang.String, java.lang.String, java.lang.String, java.lang.String, java.lang.String, java.lang.String) throws java.lang.Exception
+io.ontomato.dataengine.dataAdapter.DataAdapter | METHOD | public abstract void createEdgeType(java.lang.String, java.lang.String)
+io.ontomato.dataengine.dataAdapter.DataAdapter | METHOD | public abstract void createNamespace(java.lang.String)
+io.ontomato.dataengine.dataAdapter.DataAdapter | METHOD | public abstract void deleteEdge(java.lang.String, java.lang.String, java.lang.String, java.lang.String, java.lang.String, java.lang.String) throws java.lang.Exception
+io.ontomato.dataengine.dataAdapter.DataAdapter | METHOD | public abstract void deleteObjects(java.lang.String, java.util.Map<java.lang.String, java.lang.Object>, com.alibaba.fastjson2.JSONObject) throws java.lang.Exception
+io.ontomato.dataengine.dataAdapter.DataAdapter | METHOD | public abstract void dropNamespace(java.lang.String)
+io.ontomato.dataengine.dataAdapter.DataAdapter | METHOD | public abstract void insertObjects(java.lang.String, java.util.Map<java.lang.String, java.lang.Object>, com.alibaba.fastjson2.JSONArray) throws java.lang.Exception
+io.ontomato.dataengine.dataAdapter.DataAdapter | METHOD | public abstract void truncateNamespace(java.lang.String)
+io.ontomato.dataengine.dataAdapter.DataAdapter | METHOD | public abstract void updateObjects(java.lang.String, java.util.Map<java.lang.String, java.lang.Object>, com.alibaba.fastjson2.JSONObject, com.alibaba.fastjson2.JSONObject) throws java.lang.Exception
+io.ontomato.dataengine.dataAdapter.DataAdapter | METHOD | public abstract void validateClassNameFormat(java.lang.String) throws java.lang.Exception
+io.ontomato.dataengine.dataAdapter.DataAdapter | METHOD | public abstract void validatePrimaryKeyName(java.lang.String) throws java.lang.Exception
+io.ontomato.dataengine.dataAdapter.DataAdapter | METHOD | public boolean requiresSandboxEdgeResource(io.ontomato.dataengine.dataAdapter.OntologyRelation)
+io.ontomato.dataengine.dataAdapter.DataAdapter | METHOD | public boolean supportsSandbox()
+io.ontomato.dataengine.dataAdapter.DataAdapter | METHOD | public boolean supportsSandbox(java.util.List<java.lang.String>)
+io.ontomato.dataengine.dataAdapter.DataAdapter | METHOD | public boolean supportsSandboxRelationship(java.lang.String)
+io.ontomato.dataengine.dataAdapter.DataAdapter | METHOD | public boolean supportsWriteActions()
+io.ontomato.dataengine.dataAdapter.DataAdapter | METHOD | public boolean timeConditionsAsEpochMillis()
+io.ontomato.dataengine.dataAdapter.DataAdapter | METHOD | public com.alibaba.fastjson2.JSONObject createRecordedClass(java.lang.String, java.util.Map<java.lang.String, java.lang.Object>)
+io.ontomato.dataengine.dataAdapter.DataAdapter | METHOD | public com.alibaba.fastjson2.JSONObject sandboxClassArtifact(java.lang.String, java.lang.String)
+io.ontomato.dataengine.dataAdapter.DataAdapter | METHOD | public com.alibaba.fastjson2.JSONObject sandboxEdgeArtifact(java.lang.String)
+io.ontomato.dataengine.dataAdapter.DataAdapter | METHOD | public com.alibaba.fastjson2.JSONObject testConnection() throws java.lang.Exception
+io.ontomato.dataengine.dataAdapter.DataAdapter | METHOD | public io.ontomato.dataengine.dataAdapter.DataAdapter forSandbox(io.ontomato.dataengine.dataAdapter.SandboxTarget)
+io.ontomato.dataengine.dataAdapter.DataAdapter | METHOD | public io.ontomato.dataengine.dataAdapter.SandboxCapability probeSandboxPermission(java.lang.String)
+io.ontomato.dataengine.dataAdapter.DataAdapter | METHOD | public java.lang.String sandboxObjectId(java.lang.String, java.lang.String, java.lang.String)
+io.ontomato.dataengine.dataAdapter.DataAdapter | METHOD | public java.lang.String sandboxVectorTable(java.lang.String, java.lang.String)
+io.ontomato.dataengine.dataAdapter.DataAdapter | METHOD | public java.util.List<com.alibaba.fastjson2.JSONObject> listSandboxArtifacts(java.lang.String)
+io.ontomato.dataengine.dataAdapter.DataAdapter | METHOD | public java.util.List<io.ontomato.dataengine.dataAdapter.ConfigurationProblem> validateOntoMap(java.util.Map<java.lang.String, java.lang.Object>)
+io.ontomato.dataengine.dataAdapter.DataAdapter | METHOD | public java.util.Map<java.lang.String, java.lang.Object> query(com.alibaba.fastjson2.JSONObject, java.lang.String, java.lang.String, io.ontomato.dataengine.dao.VectorResourceDao, io.ontomato.dataengine.config.DataRagConfig, io.ontomato.dataengine.service.sys.bean.permission.UserDataPermission) throws java.lang.Exception
+io.ontomato.dataengine.dataAdapter.DataAdapter | METHOD | public java.util.TimeZone timeConditionZone()
+io.ontomato.dataengine.dataAdapter.DataAdapter | METHOD | public void createNamespace(java.lang.String, java.util.List<java.lang.String>)
+io.ontomato.dataengine.dataAdapter.DataAdapter | METHOD | public void createRecordedNamespaces(java.lang.String, java.util.List<java.lang.String>, java.util.function.Consumer<com.alibaba.fastjson2.JSONObject>)
+io.ontomato.dataengine.dataAdapter.DataAdapter | METHOD | public void dropNamespace(java.lang.String, java.util.List<java.lang.String>)
+io.ontomato.dataengine.dataAdapter.DataAdapter | METHOD | public void dropRecordedResource(com.alibaba.fastjson2.JSONObject)
+io.ontomato.dataengine.dataAdapter.DataAdapter | METHOD | public void validateSandboxClasses(java.lang.String, java.util.List<java.util.Map<java.lang.String, java.lang.Object>>)
+io.ontomato.dataengine.dataAdapter.DataAdapterConnection | CTOR | public ()
+io.ontomato.dataengine.dataAdapter.DataAdapterConnection | METHOD | public java.lang.String getString(java.lang.String)
+io.ontomato.dataengine.dataAdapter.DataAdapterConnection | METHOD | public void putString(java.lang.String, java.lang.String)
+io.ontomato.dataengine.dataAdapter.DataAdapterConnectionField | CTOR | public (java.lang.String, java.lang.String, boolean, boolean, java.lang.String, boolean)
+io.ontomato.dataengine.dataAdapter.DataAdapterConnectionField | METHOD | public boolean fullWidth()
+io.ontomato.dataengine.dataAdapter.DataAdapterConnectionField | METHOD | public boolean required()
+io.ontomato.dataengine.dataAdapter.DataAdapterConnectionField | METHOD | public boolean secret()
+io.ontomato.dataengine.dataAdapter.DataAdapterConnectionField | METHOD | public final boolean equals(java.lang.Object)
+io.ontomato.dataengine.dataAdapter.DataAdapterConnectionField | METHOD | public final int hashCode()
+io.ontomato.dataengine.dataAdapter.DataAdapterConnectionField | METHOD | public final java.lang.String toString()
+io.ontomato.dataengine.dataAdapter.DataAdapterConnectionField | METHOD | public java.lang.String example()
+io.ontomato.dataengine.dataAdapter.DataAdapterConnectionField | METHOD | public java.lang.String label()
+io.ontomato.dataengine.dataAdapter.DataAdapterConnectionField | METHOD | public java.lang.String name()
+io.ontomato.dataengine.dataAdapter.DataAdapterConnectionField | METHOD | public static boolean isSecretName(java.lang.String)
+io.ontomato.dataengine.dataAdapter.DataAdapterConnectionField | METHOD | public static io.ontomato.dataengine.dataAdapter.DataAdapterConnectionField of(java.lang.String, java.lang.String)
+io.ontomato.dataengine.dataAdapter.DataAdapterPluginApi | FIELD | public static final int VERSION
+io.ontomato.dataengine.dataAdapter.DataAdapterPluginApi | FIELD | public static final java.lang.String DEFAULT_PLUGINS_DIR
+io.ontomato.dataengine.dataAdapter.DataAdapterPluginApi | FIELD | public static final java.lang.String MANIFEST_HEADER
+io.ontomato.dataengine.dataAdapter.DataAdapterPluginApi | FIELD | public static final java.lang.String PLUGINS_DIR_ENV
+io.ontomato.dataengine.dataAdapter.DataAdapterPluginApi | FIELD | public static final java.lang.String PLUGINS_DIR_PROPERTY
+io.ontomato.dataengine.dataAdapter.DataAdapterPluginApi | FIELD | public static final java.lang.String SERVICE_RESOURCE
+io.ontomato.dataengine.dataAdapter.DataAdapterProvider | METHOD | public abstract boolean requiresJoinFields()
+io.ontomato.dataengine.dataAdapter.DataAdapterProvider | METHOD | public abstract io.ontomato.dataengine.dataAdapter.DataAdapter create(io.ontomato.dataengine.dataAdapter.DataAdapterConnection, io.ontomato.dataengine.config.DataRagConfig, java.util.Map<java.lang.String, java.lang.Object>)
+io.ontomato.dataengine.dataAdapter.DataAdapterProvider | METHOD | public abstract java.lang.String label()
+io.ontomato.dataengine.dataAdapter.DataAdapterProvider | METHOD | public abstract java.lang.String type()
+io.ontomato.dataengine.dataAdapter.DataAdapterProvider | METHOD | public abstract java.util.List<java.lang.String> connectionFields()
+io.ontomato.dataengine.dataAdapter.DataAdapterProvider | METHOD | public abstract java.util.Map<java.lang.String, java.lang.String> connectionExamples()
+io.ontomato.dataengine.dataAdapter.DataAdapterProvider | METHOD | public io.ontomato.dataengine.dataAdapter.DataAdapter create(io.ontomato.dataengine.config.BusinessConfig, io.ontomato.dataengine.config.DataRagConfig, java.util.Map<java.lang.String, java.lang.Object>)
+io.ontomato.dataengine.dataAdapter.DataAdapterProvider | METHOD | public java.util.List<io.ontomato.dataengine.dataAdapter.DataAdapterConnectionField> connectionFieldDefinitions()
+io.ontomato.dataengine.dataAdapter.DslContractViolationException | CTOR | public (io.ontomato.dataengine.dataAdapter.DslContractViolationException$Code, java.lang.String, java.lang.String)
+io.ontomato.dataengine.dataAdapter.DslContractViolationException | CTOR | public (java.util.List<io.ontomato.dataengine.dataAdapter.DslContractViolationException$Violation>)
+io.ontomato.dataengine.dataAdapter.DslContractViolationException | METHOD | public java.util.List<io.ontomato.dataengine.dataAdapter.DslContractViolationException$Violation> getViolations()
+io.ontomato.dataengine.dataAdapter.DslContractViolationException$Code | FIELD | public static final io.ontomato.dataengine.dataAdapter.DslContractViolationException$Code INVALID_GRAMMAR
+io.ontomato.dataengine.dataAdapter.DslContractViolationException$Code | FIELD | public static final io.ontomato.dataengine.dataAdapter.DslContractViolationException$Code UNSUPPORTED_CONSTRUCT
+io.ontomato.dataengine.dataAdapter.DslContractViolationException$Code | FIELD | public static final io.ontomato.dataengine.dataAdapter.DslContractViolationException$Code UNSUPPORTED_JOIN_ARITY
+io.ontomato.dataengine.dataAdapter.DslContractViolationException$Code | FIELD | public static final io.ontomato.dataengine.dataAdapter.DslContractViolationException$Code UNSUPPORTED_OPERATOR_FOR_TYPE
+io.ontomato.dataengine.dataAdapter.DslContractViolationException$Code | METHOD | public static io.ontomato.dataengine.dataAdapter.DslContractViolationException$Code valueOf(java.lang.String)
+io.ontomato.dataengine.dataAdapter.DslContractViolationException$Code | METHOD | public static io.ontomato.dataengine.dataAdapter.DslContractViolationException$Code[] values()
+io.ontomato.dataengine.dataAdapter.DslContractViolationException$Violation | CTOR | public (io.ontomato.dataengine.dataAdapter.DslContractViolationException$Code, java.lang.String, java.lang.String)
+io.ontomato.dataengine.dataAdapter.DslContractViolationException$Violation | METHOD | public io.ontomato.dataengine.dataAdapter.DslContractViolationException$Code getCode()
+io.ontomato.dataengine.dataAdapter.DslContractViolationException$Violation | METHOD | public java.lang.String getDetail()
+io.ontomato.dataengine.dataAdapter.DslContractViolationException$Violation | METHOD | public java.lang.String getDslPath()
+io.ontomato.dataengine.dataAdapter.DslContractViolationException$Violation | METHOD | public java.lang.String toString()
+io.ontomato.dataengine.dataAdapter.DslExecutionMode | FIELD | public static final io.ontomato.dataengine.dataAdapter.DslExecutionMode OPTIMIZED
+io.ontomato.dataengine.dataAdapter.DslExecutionMode | FIELD | public static final io.ontomato.dataengine.dataAdapter.DslExecutionMode RAW
+io.ontomato.dataengine.dataAdapter.DslExecutionMode | METHOD | public static io.ontomato.dataengine.dataAdapter.DslExecutionMode valueOf(java.lang.String)
+io.ontomato.dataengine.dataAdapter.DslExecutionMode | METHOD | public static io.ontomato.dataengine.dataAdapter.DslExecutionMode[] values()
+io.ontomato.dataengine.dataAdapter.DslGrammarValidator | FIELD | public static final int VECTOR_TOP_K_DEFAULT
+io.ontomato.dataengine.dataAdapter.DslGrammarValidator | FIELD | public static final int VECTOR_TOP_K_MAX
+io.ontomato.dataengine.dataAdapter.DslGrammarValidator | METHOD | public static com.alibaba.fastjson2.JSONObject negated(com.alibaba.fastjson2.JSONObject)
+io.ontomato.dataengine.dataAdapter.DslGrammarValidator | METHOD | public static int vectorTopK(com.alibaba.fastjson2.JSONObject)
+io.ontomato.dataengine.dataAdapter.DslGrammarValidator | METHOD | public static void validate(com.alibaba.fastjson2.JSONObject, java.util.List<java.util.Map<java.lang.String, java.lang.Object>>)
+io.ontomato.dataengine.dataAdapter.DslRowLimit | FIELD | public static final int DEFAULT_ROW_LIMIT
+io.ontomato.dataengine.dataAdapter.DslRowLimit | FIELD | public static final java.lang.String ROW_LIMIT
+io.ontomato.dataengine.dataAdapter.DslRowLimit | FIELD | public static final java.lang.String TRUNCATED
+io.ontomato.dataengine.dataAdapter.DslRowLimit | FIELD | public static final java.lang.String TRUNCATION_HINT
+io.ontomato.dataengine.dataAdapter.DslRowLimit | METHOD | public static int defaultRowLimit()
+io.ontomato.dataengine.dataAdapter.DslRowLimit | METHOD | public static java.lang.String truncationHint(int)
+io.ontomato.dataengine.dataAdapter.DslRowLimit$Tracker | CTOR | public ()
+io.ontomato.dataengine.dataAdapter.DslRowLimit$Tracker | METHOD | public boolean defaulted()
+io.ontomato.dataengine.dataAdapter.DslRowLimit$Tracker | METHOD | public boolean truncated()
+io.ontomato.dataengine.dataAdapter.DslRowLimit$Tracker | METHOD | public int effectiveLimit()
+io.ontomato.dataengine.dataAdapter.DslRowLimit$Tracker | METHOD | public int truncatedLimit()
+io.ontomato.dataengine.dataAdapter.DslRowLimit$Tracker | METHOD | public java.lang.String hint()
+io.ontomato.dataengine.dataAdapter.DslRowLimit$Tracker | METHOD | public void markTruncated()
+io.ontomato.dataengine.dataAdapter.DslRowLimit$Tracker | METHOD | public void markTruncated(int, java.lang.String)
+io.ontomato.dataengine.dataAdapter.DslRowLimit$Tracker | METHOD | public void terminalLimit(int, boolean)
+io.ontomato.dataengine.dataAdapter.JdbcSandboxArtifacts | METHOD | public static io.ontomato.dataengine.dataAdapter.SandboxCapability probe(io.ontomato.dataengine.dataAdapter.DataAdapter, java.lang.String)
+io.ontomato.dataengine.dataAdapter.JdbcSandboxArtifacts | METHOD | public static java.lang.String quote(java.sql.Connection, java.lang.String) throws java.sql.SQLException
+io.ontomato.dataengine.dataAdapter.JdbcSandboxArtifacts | METHOD | public static java.util.List<com.alibaba.fastjson2.JSONObject> list(io.ontomato.dataengine.dataAdapter.DataAdapter, java.lang.String)
+io.ontomato.dataengine.dataAdapter.KeyFieldGraphContract | METHOD | public static void requireSingleHop(com.alibaba.fastjson2.JSONObject, java.lang.String)
+io.ontomato.dataengine.dataAdapter.KeyFieldGraphContract | METHOD | public static void requireSingleType(com.alibaba.fastjson2.JSONObject, java.lang.String)
+io.ontomato.dataengine.dataAdapter.KeyFieldGraphContract | METHOD | public static void requireSupported(com.alibaba.fastjson2.JSONArray, java.lang.String)
+io.ontomato.dataengine.dataAdapter.LikePattern | METHOD | public boolean hasLiteral(java.lang.String)
+io.ontomato.dataengine.dataAdapter.LikePattern | METHOD | public java.lang.String render(java.lang.String, java.lang.String, java.util.function.Function<java.lang.Character, java.lang.String>)
+io.ontomato.dataengine.dataAdapter.LikePattern | METHOD | public java.lang.String sql(java.lang.String)
+io.ontomato.dataengine.dataAdapter.LikePattern | METHOD | public static boolean escaped(com.alibaba.fastjson2.JSONObject)
+io.ontomato.dataengine.dataAdapter.LikePattern | METHOD | public static io.ontomato.dataengine.dataAdapter.LikePattern of(com.alibaba.fastjson2.JSONObject, boolean)
+io.ontomato.dataengine.dataAdapter.OntologyRelation | FIELD | public static final java.lang.String KIND_FK
+io.ontomato.dataengine.dataAdapter.OntologyRelation | FIELD | public static final java.lang.String KIND_GRAPH
+io.ontomato.dataengine.dataAdapter.OntologyRelation | FIELD | public static final java.lang.String KIND_NN
+io.ontomato.dataengine.dataAdapter.OntologyRelation | METHOD | public boolean fromEnd(java.lang.String)
+io.ontomato.dataengine.dataAdapter.OntologyRelation | METHOD | public boolean junction()
+io.ontomato.dataengine.dataAdapter.OntologyRelation | METHOD | public boolean usesKeyFields()
+io.ontomato.dataengine.dataAdapter.OntologyRelation | METHOD | public java.lang.String fromClass()
+io.ontomato.dataengine.dataAdapter.OntologyRelation | METHOD | public java.lang.String fromField()
+io.ontomato.dataengine.dataAdapter.OntologyRelation | METHOD | public java.lang.String kind()
+io.ontomato.dataengine.dataAdapter.OntologyRelation | METHOD | public java.lang.String linkTable()
+io.ontomato.dataengine.dataAdapter.OntologyRelation | METHOD | public java.lang.String linkTableFromField()
+io.ontomato.dataengine.dataAdapter.OntologyRelation | METHOD | public java.lang.String linkTableToField()
+io.ontomato.dataengine.dataAdapter.OntologyRelation | METHOD | public java.lang.String name()
+io.ontomato.dataengine.dataAdapter.OntologyRelation | METHOD | public java.lang.String toClass()
+io.ontomato.dataengine.dataAdapter.OntologyRelation | METHOD | public java.lang.String toField()
+io.ontomato.dataengine.dataAdapter.OntologyRelation | METHOD | public static io.ontomato.dataengine.dataAdapter.OntologyRelation of(java.lang.String, java.lang.Object, java.lang.String)
+io.ontomato.dataengine.dataAdapter.SandboxCapability | CTOR | public (java.lang.String, boolean, boolean, java.lang.String, java.lang.String, com.alibaba.fastjson2.JSONObject)
+io.ontomato.dataengine.dataAdapter.SandboxCapability | METHOD | public boolean canCreateAndDrop()
+io.ontomato.dataengine.dataAdapter.SandboxCapability | METHOD | public boolean supported()
+io.ontomato.dataengine.dataAdapter.SandboxCapability | METHOD | public com.alibaba.fastjson2.JSONObject details()
+io.ontomato.dataengine.dataAdapter.SandboxCapability | METHOD | public com.alibaba.fastjson2.JSONObject json()
+io.ontomato.dataengine.dataAdapter.SandboxCapability | METHOD | public final boolean equals(java.lang.Object)
+io.ontomato.dataengine.dataAdapter.SandboxCapability | METHOD | public final int hashCode()
+io.ontomato.dataengine.dataAdapter.SandboxCapability | METHOD | public final java.lang.String toString()
+io.ontomato.dataengine.dataAdapter.SandboxCapability | METHOD | public io.ontomato.dataengine.dataAdapter.SandboxCapability withDetails(com.alibaba.fastjson2.JSONObject)
+io.ontomato.dataengine.dataAdapter.SandboxCapability | METHOD | public java.lang.String probeNote()
+io.ontomato.dataengine.dataAdapter.SandboxCapability | METHOD | public java.lang.String reason()
+io.ontomato.dataengine.dataAdapter.SandboxCapability | METHOD | public java.lang.String status()
+io.ontomato.dataengine.dataAdapter.SandboxCapability | METHOD | public static io.ontomato.dataengine.dataAdapter.SandboxCapability failed(java.lang.String, java.lang.Exception)
+io.ontomato.dataengine.dataAdapter.SandboxCapability | METHOD | public static io.ontomato.dataengine.dataAdapter.SandboxCapability passed()
+io.ontomato.dataengine.dataAdapter.SandboxCapability | METHOD | public static io.ontomato.dataengine.dataAdapter.SandboxCapability probe(java.lang.String, io.ontomato.dataengine.dataAdapter.SandboxCapability$Operation, io.ontomato.dataengine.dataAdapter.SandboxCapability$Operation)
+io.ontomato.dataengine.dataAdapter.SandboxCapability | METHOD | public static io.ontomato.dataengine.dataAdapter.SandboxCapability unchecked()
+io.ontomato.dataengine.dataAdapter.SandboxCapability | METHOD | public static io.ontomato.dataengine.dataAdapter.SandboxCapability unsupported()
+io.ontomato.dataengine.dataAdapter.SandboxCapability | METHOD | public static io.ontomato.dataengine.dataAdapter.SandboxCapability unsupported(java.lang.String)
+io.ontomato.dataengine.dataAdapter.SandboxCapability$Operation | METHOD | public abstract void run(java.lang.String) throws java.lang.Exception
+io.ontomato.dataengine.dataAdapter.SandboxDataAdapter | CTOR | public ()
+io.ontomato.dataengine.dataAdapter.SandboxDataAdapter | FIELD | protected io.ontomato.dataengine.dataAdapter.SandboxTarget sandboxTarget
+io.ontomato.dataengine.dataAdapter.SandboxDataAdapter | METHOD | protected final io.ontomato.dataengine.service.sys.bean.permission.UserDataPermission sandboxRows(java.lang.String, java.util.List<java.util.Map<java.lang.String, java.lang.Object>>, io.ontomato.dataengine.service.sys.bean.permission.UserDataPermission)
+io.ontomato.dataengine.dataAdapter.SandboxDataAdapter | METHOD | protected final java.lang.String rewriteSandboxDsl(java.lang.String, java.lang.String)
+io.ontomato.dataengine.dataAdapter.SandboxDataAdapter | METHOD | protected final java.lang.String rewriteSandboxDsl(java.lang.String, java.lang.String, java.util.function.Consumer<com.alibaba.fastjson2.JSONObject>)
+io.ontomato.dataengine.dataAdapter.SandboxDataAdapter | METHOD | protected final java.util.List<java.util.Map<java.lang.String, java.lang.Object>> sandboxClasses(java.util.List<java.util.Map<java.lang.String, java.lang.Object>>)
+io.ontomato.dataengine.dataAdapter.SandboxDataAdapter | METHOD | public abstract java.util.Map<java.lang.String, java.lang.Object> query(com.alibaba.fastjson2.JSONObject, java.lang.String, java.lang.String, io.ontomato.dataengine.dao.VectorResourceDao, io.ontomato.dataengine.config.DataRagConfig, io.ontomato.dataengine.service.sys.bean.permission.UserDataPermission) throws java.lang.Exception
+io.ontomato.dataengine.dataAdapter.SandboxDataAdapter | METHOD | public com.alibaba.fastjson2.JSONObject sandboxEdgeArtifact(java.lang.String)
+io.ontomato.dataengine.dataAdapter.SandboxDataAdapter | METHOD | public final io.ontomato.dataengine.dataAdapter.DataAdapter forSandbox(io.ontomato.dataengine.dataAdapter.SandboxTarget)
+io.ontomato.dataengine.dataAdapter.SandboxDataAdapter | METHOD | public java.lang.String sandboxVectorTable(java.lang.String, java.lang.String)
+io.ontomato.dataengine.dataAdapter.SandboxDataAdapter | METHOD | public java.util.Map<java.lang.String, java.lang.Object> query(com.alibaba.fastjson2.JSONObject, java.lang.String, java.lang.String, io.ontomato.dataengine.dao.VectorResourceDao, io.ontomato.dataengine.config.DataRagConfig) throws java.lang.Exception
+io.ontomato.dataengine.dataAdapter.SandboxTarget | CTOR | public (java.lang.String, java.lang.String, java.lang.String, java.util.Map<java.lang.String, java.lang.String>, java.util.Map<java.lang.String, java.lang.String>, java.util.Map<java.lang.String, java.lang.String>)
+io.ontomato.dataengine.dataAdapter.SandboxTarget | METHOD | public final boolean equals(java.lang.Object)
+io.ontomato.dataengine.dataAdapter.SandboxTarget | METHOD | public final int hashCode()
+io.ontomato.dataengine.dataAdapter.SandboxTarget | METHOD | public final java.lang.String toString()
+io.ontomato.dataengine.dataAdapter.SandboxTarget | METHOD | public java.lang.String classTable(java.lang.String)
+io.ontomato.dataengine.dataAdapter.SandboxTarget | METHOD | public java.lang.String deployTag()
+io.ontomato.dataengine.dataAdapter.SandboxTarget | METHOD | public java.lang.String edgeTable(java.lang.String)
+io.ontomato.dataengine.dataAdapter.SandboxTarget | METHOD | public java.lang.String namespace()
+io.ontomato.dataengine.dataAdapter.SandboxTarget | METHOD | public java.lang.String sandboxId()
+io.ontomato.dataengine.dataAdapter.SandboxTarget | METHOD | public java.lang.String shortId()
+io.ontomato.dataengine.dataAdapter.SandboxTarget | METHOD | public java.lang.String vectorTable(java.lang.String, java.lang.String)
+io.ontomato.dataengine.dataAdapter.SandboxTarget | METHOD | public java.util.Map<java.lang.String, java.lang.String> classTables()
+io.ontomato.dataengine.dataAdapter.SandboxTarget | METHOD | public java.util.Map<java.lang.String, java.lang.String> edgeTables()
+io.ontomato.dataengine.dataAdapter.SandboxTarget | METHOD | public java.util.Map<java.lang.String, java.lang.String> vectorTables()
+io.ontomato.dataengine.dataAdapter.SandboxTarget | METHOD | public static java.lang.String deploymentPrefix(java.lang.String)
+io.ontomato.dataengine.dataAdapter.SandboxTarget | METHOD | public static java.lang.String randomTag(int)
+io.ontomato.dataengine.dataAdapter.SandboxTarget | METHOD | public static java.lang.String vectorKey(java.lang.String, java.lang.String)
+io.ontomato.dataengine.dataAdapter.SqlDslChecks | METHOD | public static void requireSupported(com.alibaba.fastjson2.JSONObject, java.lang.Class<? extends io.ontomato.dataengine.dataAdapter.DataAdapter>)
+io.ontomato.dataengine.dataAdapter.UnsupportedDataAdapterOperationException | CTOR | public (java.lang.String, java.lang.String)

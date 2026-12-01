@@ -26,7 +26,7 @@ public final class ProductFileSync {
 
   public static void sync(Path confDefaults, Path dataRoot) throws IOException {
         Path conf = dataRoot.resolve("conf");
-    for (String name : new String[] {"conf", "logs", "python"}) {
+    for (String name : new String[] {"conf", "logs", "python", "adapters"}) {
             Files.createDirectories(dataRoot.resolve(name));
         }
         try (var entries = Files.list(confDefaults)) {

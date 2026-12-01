@@ -39,94 +39,112 @@ For an already supported source, use the existing connection configuration capab
    differences in the adapter (throw) or declare them to the test suite (capabilities).
 3. **Compiling is not done.** The shared contract suite must pass against a real engine, and the
    run counts must be recorded. A skipped engine is not a pass.
-4. **The application pom decides what is installed.** A module in the root pom only builds; a
-   dependency in `apps/data-engine/pom.xml` makes the type appear in a deployment.
+4. **Deliver a standalone plugin directory, not a product edit.** Package the adapter as a
+   standalone plugin subdirectory (`<name>/` containing the adapter JAR plus its JDBC driver JARs)
+   dropped into `backend_data/adapters/<name>/` (container `/deploy/adapters/<name>/`). Do not edit
+   the product root `pom.xml`, `apps/data-engine/pom.xml`, or `apps/data-engine/build.mjs`.
 5. **One edge representation per engine.** A key field on one side or a real relationship. Never
    let the read and write paths disagree.
 6. **No per-adapter frontend code.** The configuration page is metadata-driven from the provider.
    If you find yourself editing Vue for one adapter, the provider contract is wrong.
-7. **One module owns one engine family.** Copy the closest adapter module; do not extract a shared
-   base class across modules. A dialect difference that leaks into a shared base will eventually
-   break an unrelated engine.
+7. **One plugin directory owns one engine family.** Copy the closest adapter implementation; do not
+   extract a shared base class across adapters, and keep each engine's driver JARs inside its own
+   plugin subdirectory.
 
 ## 1. Contract map
 
 | File | Role |
 | --- | --- |
 | `packages/data-engine-core/src/main/java/io/ontomato/dataengine/dataAdapter/DataAdapter.java` | The interface every adapter implements |
-| `.../dataAdapter/DataAdapterProvider.java` | One installed type: metadata + factory |
-| `.../dataAdapter/DataAdapterRegistry.java` | Collects providers by `type()`, rejects duplicates |
-| `.../dataAdapter/DataAdapterConnection.java` | Saved connection: `url`, `company`, `user`, `password` |
+| `.../dataAdapter/DataAdapterProvider.java` | One adapter type: metadata + factory |
+| `.../dataAdapter/DataAdapterPluginApi.java` | Single source of truth for `VERSION`, manifest header `OntoPlato-Adapter-Api-Version`, and SPI resource path |
+| `.../dataAdapter/DataAdapterPluginLoader.java` | Loads `backend_data/adapters/<name>/` in per-directory isolated `URLClassLoader`s after manifest API version check |
+| `.../dataAdapter/DataAdapterRegistry.java` | Discovers built-in and external providers via Java SPI, keys by `type()` |
+| `.../dataAdapter/DataAdapterConnection.java` | Saved connection map (`url`, `user`, `password`, or any provider-declared keys) |
 | `.../dataAdapter/DslContractViolationException.java` | Located, machine-readable rejection |
 | `.../dataAdapter/DslRowLimit.java` | Default row cap and truncation reporting |
 | `.../dataAdapter/UnsupportedDataAdapterOperationException.java` | Read-only/unsupported operation |
 | `.../dataAdapter/ConfigurationProblem.java` | Located ontomap/configuration problem |
 | `packages/data-adapter-test-support/.../AbstractDataAdapterTest.java` | Shared contract suite |
 | `.../DataAdapterCapability.java` | Capability gates for the suite |
-| `packages/data-adapters/<engine>/` | The adapter module |
-| `apps/data-engine/pom.xml` | The installed-adapter list |
+| `backend_data/adapters/<name>/` | Runtime plugin subdirectory holding the adapter JAR and its JDBC driver JARs |
 | `packages/workbench-ui/src/features/system/components/business-config/DataAdapterConfigCard.vue` | The metadata-driven configuration card |
 
-## 2. Module and registration
+## 2. Standalone plugin project and packaging
 
-Create `packages/data-adapters/<engine>/`:
+Build every new adapter as an **independent Maven project** (outside the product modules) whose
+output is a single plugin subdirectory `<name>/`:
 
 ```text
-pom.xml
-src/main/java/io/ontomato/dataengine/dataAdapter/
-  <Engine>Adapter.java
-  <Engine>AdapterProvider.java
-src/test/java/io/ontomato/dataengine/dataAdapter/
-  <Engine>AdapterTest.java
-  <Engine>AdapterProviderTest.java
+adapter-<name>/
+├── pom.xml
+└── src/
+    ├── main/
+    │   ├── java/io/ontomato/dataengine/dataAdapter/
+    │   │   ├── <Engine>Adapter.java
+    │   │   └── <Engine>AdapterProvider.java
+    │   └── resources/META-INF/services/
+    │       └── io.ontomato.dataengine.dataAdapter.DataAdapterProvider
+    └── test/java/io/ontomato/dataengine/dataAdapter/
+        ├── <Engine>AdapterTest.java
+        └── <Engine>AdapterProviderTest.java
 ```
 
-Copy `packages/data-adapters/postgresql/pom.xml` and change only `artifactId` to
-`data-adapter-<engine>`. Keep:
+Keep the plugin `pom.xml` minimal and decoupled from the product reactor:
 
-- parent: repository root, `<relativePath>../../../pom.xml</relativePath>`, version `${revision}`;
-- `data-engine-core` compile dependency;
-- `data-adapter-test-support` test dependency;
-- the engine driver, version managed in the root pom;
-- the Testcontainers module for the engine, plus `testcontainers:junit-jupiter`.
+- Depend on `io.ontomato:data-engine-core` with `<scope>provided</scope>` (install it locally once
+  from the target product checkout via `./mvnw -pl packages/data-engine-core -am -DskipTests install`;
+  do not package `data-engine-core`, `fastjson2`, or `slf4j` into the plugin directory).
+- Depend on `io.ontomato:data-adapter-test-support` with `<scope>test</scope>` when running
+  `AbstractDataAdapterTest` against a real engine.
+- Configure `maven-jar-plugin` to stamp `OntoPlato-Adapter-Api-Version` with the target
+  `DataAdapterPluginApi.VERSION` (currently `1`):
 
-Root pom: add `<module>packages/data-adapters/<engine></module>`. Application pom: add the
-`data-adapter-<engine>` dependency. A module that is not in the application pom builds but is never
-installed (`gaussdb` is currently in that position in the open-source build).
+```xml
+<plugin>
+  <groupId>org.apache.maven.plugins</groupId>
+  <artifactId>maven-jar-plugin</artifactId>
+  <configuration>
+    <archive>
+      <manifestEntries>
+        <OntoPlato-Adapter-Api-Version>1</OntoPlato-Adapter-Api-Version>
+      </manifestEntries>
+    </archive>
+  </configuration>
+</plugin>
+```
 
-Version-managed drivers already in the root pom:
+### Runtime directory layout and installation
 
-| Engine | Coordinates | Version |
-| --- | --- | --- |
-| PostgreSQL | `org.postgresql:postgresql` | 42.7.3 |
-| SQL Server | `com.microsoft.sqlserver:mssql-jdbc` | 12.8.1.jre11 |
-| DuckDB | `org.duckdb:duckdb_jdbc` | 1.5.5.1 |
-| Neo4j | `org.neo4j.driver:neo4j-java-driver` | 5.26.3 |
-| Elasticsearch REST | `org.elasticsearch.client:elasticsearch-rest-client` | 9.5.5 |
+Deliver the plugin as one subdirectory `<name>/` containing the adapter plugin JAR and the engine's
+own JDBC driver (and any private third-party JARs not already provided by the engine):
 
-MySQL uses the MySQL connector declared in the module/root; keep its version there if it is not in
-the table.
+```text
+backend_data/adapters/<name>/
+├── ontoplato-adapter-<name>-api1.jar
+└── <vendor-jdbc-driver>.jar
+```
 
-### Build assembly
-
-The root POM declares the Maven reactor modules. The application POM selects the adapters
-installed in the open-source image. In `apps/data-engine/build.mjs`, add an installed adapter to
-`INSTALLED_ADAPTERS`. That list supplies `appLibModules` and `excludeArtifactIds`, and is included
-in the exported `PUBLIC_ADAPTER_MODULES` list for staging. List public modules excluded from the
-open-source image, such as GaussDB, only in `PUBLIC_ADAPTER_MODULES`. The enterprise build imports
-that public module list.
-
-If the root pom references a module whose directory is not in the staged context, the reactor fails
-with "Child module ... does not exist" before any adapter code compiles. The application pom only
-decides what is installed, not what is staged.
+- Keep signed vendor JDBC drivers as separate JARs next to the adapter JAR — do not shade/repack
+  them into a fat JAR.
+- `DataAdapterPluginLoader` creates **one isolated `URLClassLoader` per subdirectory**, checks
+  `OntoPlato-Adapter-Api-Version` at the ZIP/manifest level before loading any class, initializes
+  any `java.sql.Driver` shipped inside that subdirectory so standard `DriverManager.getConnection`
+  works directly from the adapter, and skips incompatible or broken plugins without failing startup.
+- Install by copying `<name>/` into `backend_data/adapters/` (mounted at `/deploy/adapters/` inside
+  `datarag`) and restarting `datarag`. Uninstall by deleting `<name>/` and restarting `datarag`.
 
 ## 3. Provider: metadata + factory
 
-The provider is a Spring `@Component`. `DataAdapterRegistry` injects every provider and keys it by
-`type()`. The registry fails fast on a duplicate type. There is no separate registration list.
+Register the provider through standard Java SPI — **do not annotate it with Spring `@Component`**
+and do not inject Spring beans. Put the fully qualified class name in
+`src/main/resources/META-INF/services/io.ontomato.dataengine.dataAdapter.DataAdapterProvider`:
+
+```text
+io.ontomato.dataengine.dataAdapter.FooAdapterProvider
+```
 
 ```java
-@Component
 public class FooAdapterProvider implements DataAdapterProvider {
 
     @Override public String type() { return "foo"; }
@@ -834,27 +852,15 @@ The JDBC URL for SQL Server testing needs
 `encrypt=false;trustServerCertificate=true`. DuckDB uses `jdbc:duckdb:/absolute/path/file.duckdb`
 (a bare path fails with `No suitable driver`).
 
-Commands:
+Commands (after installing `data-engine-core` and `data-adapter-test-support` from the product checkout into your local Maven repository):
 
 ```bash
-# one adapter with its dependencies (default)
-./mvnw -pl packages/data-adapters/foo -am test -Dtest=FooAdapterTest \
-  -Dsurefire.failIfNoSpecifiedTests=false
+# run the plugin's own unit/contract tests
+mvn -B test -Dtest=FooAdapterTest
 
-# all tests of this adapter module only: install dependencies first, then run without -am
-./mvnw -pl packages/data-adapters/foo -am install -DskipTests
-./mvnw -pl packages/data-adapters/foo test
-
-# external engine
-ONTOMATO_TEST_FOO_URL=... ONTOMATO_TEST_FOO_USER=... ONTOMATO_TEST_FOO_PASSWORD=... \
-./mvnw -pl packages/data-adapters/foo -am test -Dtest=FooAdapterTest \
-  -Dsurefire.failIfNoSpecifiedTests=false
+# build the plugin jar and stage the runtime plugin directory (<name>/ with adapter jar + JDBC driver jars)
+mvn -B package
 ```
-
-Never run a bare `./mvnw -pl packages/data-adapters/foo -am test`: `-am` builds the dependencies
-**and runs their tests**, which can touch databases, models and external services. The filtered
-form still builds upstream modules but runs zero tests there; `failIfNoSpecifiedTests=false` keeps
-those modules from failing with "No tests were executed".
 
 Read `target/surefire-reports/TEST-*.xml` for counts. Report
 `tests run / failures / errors / skipped`; explain every skip.
@@ -948,8 +954,14 @@ Checklist for the UI:
 
 ## 11. Review gate
 
-- [ ] Module in root pom, application pom, and `apps/data-engine/build.mjs`
-      (`INSTALLED_ADAPTERS` for the open-source image, `PUBLIC_ADAPTER_MODULES` for staging).
+- [ ] Packaged as a standalone plugin subdirectory `<name>/` (adapter JAR + its JDBC driver JARs)
+      for `backend_data/adapters/<name>/`, with no product POM or build script edits.
+- [ ] Provider registered via `META-INF/services/io.ontomato.dataengine.dataAdapter.DataAdapterProvider`
+      (no `@Component`), and `META-INF/MANIFEST.MF` declares `OntoPlato-Adapter-Api-Version`
+      matching `DataAdapterPluginApi.VERSION`.
+- [ ] Depends only on the declared public adapter contract classes in `data-engine-core` (`provided`
+      scope) plus runtime-provided `fastjson2` / `slf4j`; does not depend on internal services,
+      controllers, or Spring beans.
 - [ ] `type()` stable; provider test asserts type/label/join-fields/fields/examples.
 - [ ] Provider `create` forwards the real `jsonRule`.
 - [ ] Every `DataAdapter` method implemented or throws a typed unsupported error.

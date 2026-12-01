@@ -1,0 +1,2 @@
+io.ontomato.dataengine.dataAdapter.ElasticsearchAdapterProvider
+io.ontomato.dataengine.dataAdapter.OpensearchAdapterProvider

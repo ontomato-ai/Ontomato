@@ -26,6 +26,16 @@ export const JAVA_FLAGS = {
 // every image ships, for either edition.
 const PUBLIC_ROOT = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const RECIPE = join(PUBLIC_ROOT, "docker/data-engine/Dockerfile");
+const ADAPTER_API_SOURCE = "packages/data-engine-core/src/main/java/io/ontomato/dataengine/dataAdapter/DataAdapterPluginApi.java";
+
+export function readAdapterApiVersion(publicRoot = PUBLIC_ROOT) {
+  const source = readFileSync(join(publicRoot, ADAPTER_API_SOURCE), "utf8");
+  const match = /\bpublic\s+static\s+final\s+int\s+VERSION\s*=\s*(\d+)\s*;/.exec(source);
+  if (!match) {
+    throw new Error(`Could not read DataAdapterPluginApi.VERSION from ${ADAPTER_API_SOURCE}`);
+  }
+  return match[1];
+}
 
 // Resources are English under the plain name. An edition's other language is a `name.<lang>.ext`
 // variant for one of its declared languages: the selected one replaces the plain file, the rest are dropped.
@@ -128,13 +138,18 @@ export async function buildJavaApp(app, { parsed }, buildImage = buildPublicImag
   if (!app.supportedPromptLangs.includes(lang))
     throw new Error(`Expected --prompt-lang ${app.supportedPromptLangs.join("|")}`);
   const version = readRevision(readFileSync(app.versionPom, "utf8"));
+  const adapterApiVersion = readAdapterApiVersion();
   const stamp = buildStamp(version, app.repoRoot, sampleSources(app));
   const context = stageContext(app, arch, lang);
   const tag = `${app.component}:${stamp}${app.tagSuffix}-${arch}`;
   // An override edition carries its suffix into the deploy alias as well, so a
   // development build never claims the alias the deployment runs.
   const alias = `${app.component}:deploy${app.tagSuffix}-${arch}`;
-  console.log(`[build] ${app.component} ${tag} (prompt=${lang})`);
+  const extraLabels = {
+    "io.ontomato.adapter-api-version": adapterApiVersion,
+    ...app.labels,
+  };
+  console.log(`[build] ${app.component} ${tag} (prompt=${lang}, adapterApi=v${adapterApiVersion})`);
   buildImage({
     recipe: RECIPE,
     context,
@@ -142,11 +157,11 @@ export async function buildJavaApp(app, { parsed }, buildImage = buildPublicImag
     tags: [tag, alias],
     labels: {
       ...imageLabelValues(app.component, version, stamp),
-      ...app.labels,
+      ...extraLabels,
     },
     args: { ONTOMATO_PRODUCT_VERSION: version, ONTOMATO_PRODUCT_BUILD: stamp },
     reactor: reactorArgs(app),
     version,
   });
-  assertImage(tag, arch, app.component, version, app.labels);
+  assertImage(tag, arch, app.component, version, extraLabels);
 }

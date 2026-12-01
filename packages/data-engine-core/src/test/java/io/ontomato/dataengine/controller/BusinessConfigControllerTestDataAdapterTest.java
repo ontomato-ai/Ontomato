@@ -114,7 +114,8 @@ class BusinessConfigControllerTestDataAdapterTest {
 
 		assertFalse(ret.getBooleanValue("success"));
 		assertTrue(ret.getString("message").contains("oracle"), ret.getString("message"));
-		assertTrue(ret.getString("message").contains("Data adapter not installed in this edition"), ret.getString("message"));
+		assertTrue(ret.getString("message").contains("not installed"), ret.getString("message"));
+		assertTrue(ret.getString("message").contains("plugin API version"), ret.getString("message"));
 		assertFalse(duckdb.created);
 		assertFalse(postgresql.created);
 	}
