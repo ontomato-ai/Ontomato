@@ -153,6 +153,28 @@ class DataSandboxServiceLifecycleTest {
         verify(vectors).cleanupSandboxOrphans(eq("ot_sb_dep001_"), any());
     }
 
+    @Test
+    void startupRecoveryMarksInterruptedSandboxesWithoutCallingRuntimeCleanup() {
+        var jdbc = mock(JdbcTemplate.class);
+        when(jdbc.queryForList("SELECT id FROM business_config", String.class)).thenReturn(List.of());
+        var grants = mock(QueryGrantService.class);
+        var runtime = mock(RuntimeCodeClient.class);
+        var deployment = mock(SandboxDeployment.class);
+        when(deployment.tag()).thenReturn("dep001");
+        when(deployment.scanLock()).thenReturn(new ReentrantLock());
+        var vectors = mock(VectorResourceDao.class);
+        var service = new DataSandboxService(jdbc, null, null, mock(BusinessConfigService.class),
+            grants, runtime, deployment);
+        ReflectionTestUtils.setField(service, "dataAdapterRegistry", mock(DataAdapterRegistry.class));
+        ReflectionTestUtils.setField(service, "vectorResourceDao", vectors);
+
+        service.recoverInterruptedSandboxes();
+
+        verify(jdbc).update(contains("SET state='PREPARE_FAILED'"), anyString());
+        verify(jdbc, never()).update(contains("SET state='EXPIRED'"), anyLong());
+        verifyNoInteractions(grants, runtime);
+    }
+
     private static final class Ledger extends JdbcTemplate {
         private final Map<String, JSONObject> rows = new HashMap<>();
         private int writes;

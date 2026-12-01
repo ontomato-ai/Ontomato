@@ -34,6 +34,10 @@ public class AgentChannelChanges {
   }
   /** The reply's run lives on the workbench host; only a reference crosses, the workbench signals its own run. */
   public void reply(String domain,String run) {
-    workbench.post().uri("/internal/assistant/runs/{run}/quality-changed",run).header("X-Domain-Id",domain).retrieve().toBodilessEntity();
+    try {
+      workbench.post().uri("/internal/assistant/runs/{run}/quality-changed",run).header("X-Domain-Id",domain).retrieve().toBodilessEntity();
+    } catch(Exception failure) {
+      LOG.warn("Workbench quality change delivery failed: domain={} run={}",domain,run,failure);
+    }
   }
 }

@@ -217,6 +217,7 @@
                                 <include>**/OntologyGenerationContractTest.java</include>
                                 <include>**/OntologyAgentDefinitionsTest.java</include>
                                 <include>**/QueryRuntimeBoundaryTest.java</include>
+                                <include>**/QueryJobServiceStartupAndNotificationTest.java</include>
                                 <include>**/BusinessConfigControllerModelKeyWriteOnlyTest.java</include>
                                 <include>**/BusinessConfigDaoTest.java</include>
                                 <include>**/MetadataPostgresBoundaryTest.java</include>

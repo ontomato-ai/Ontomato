@@ -51,14 +51,12 @@ public class QueryJobService {
         "CREATE TABLE IF NOT EXISTS ontology_query_jobs (id uuid NOT NULL, domain_id text NOT NULL,"
             + " user_id text NOT NULL, kind text NOT NULL, fingerprint text NOT NULL, state jsonb"
             + " NOT NULL, owner_node text NOT NULL, PRIMARY KEY(domain_id,user_id,id))");
-    var interrupted=jdbc.queryForList("SELECT id::text FROM ontology_query_jobs WHERE owner_node=? AND kind='quality' AND state->>'status'='running'",String.class,sessions.getNodeId());
     jdbc.update(
         "UPDATE ontology_query_jobs SET state=state ||"
             + " '{\"status\":\"interrupted\",\"error\":{\"code\":\"JOB_INTERRUPTED\",\"message\":\"Ontology"
             + " service restarted; unknown work was not replayed\"}}'::jsonb WHERE"
             + " state->>'status'='running' AND owner_node=?",
         sessions.getNodeId());
-    for(String id:interrupted) changes.job(id);
   }
 
   public JSONObject get(String id, User user, String kind) {
