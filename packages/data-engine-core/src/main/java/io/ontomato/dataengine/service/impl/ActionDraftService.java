@@ -360,8 +360,8 @@ public class ActionDraftService {
       throw new AgentHttpException(422, "INVALID_RESULT", "filePaths must list files under outputs/");
     List<FunctionFile> files = new ArrayList<>();
     for (Object entry : paths) {
-      String relativePath = OntologyGenerationService.packageOutputPath(entry);
-      files.add(new FunctionFile(relativePath, file(owner.domainId(), session, run, (String) entry)));
+      var ref = OntologyGenerationService.resolveOutputFile(entry);
+      files.add(new FunctionFile(ref.packagePath(), file(owner.domainId(), session, run, ref.artifactPath())));
     }
     return files;
   }

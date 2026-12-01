@@ -15,6 +15,9 @@ import io.ontomato.dataengine.service.agent.AgentJson;
 import io.ontomato.dataengine.service.agent.AgentHttpException;
 import io.ontomato.dataengine.service.agent.OntologyAgentStore.Owner;
 import io.ontomato.dataengine.service.agent.OntologyGenerationService;
+import io.ontomato.dataengine.service.authorization.AuthorizationService.Create;
+import io.ontomato.dataengine.service.authorization.AuthorizationTypes.Kind;
+import io.ontomato.dataengine.service.authorization.CapabilityDefinitions;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -32,6 +35,8 @@ public class MetricSettlementService {
   private final SubjectValueResolver subjects;
   @Autowired(required = false)
   private FunctionCodeExplanationService explanationService;
+  @Autowired(required = false)
+  private CapabilityDefinitions definitions;
 
   public MetricSettlementService(MetricViewService metrics, OntologyQueryService ontology,
       OntologyGenerationService generation, SubjectValueResolver subjects) {
@@ -57,6 +62,8 @@ public class MetricSettlementService {
     String kind = AgentJson.text(recipe, "kind");
     String calculation = input.getString("calculation");
     if ("metric".equals(kind)) {
+      AgentJson.text(recipe, "metricId");
+      AgentJson.text(recipe, "revision");
       if (!(recipe.get("parameters") instanceof Map<?, ?>))
         throw new IllegalArgumentException("Metric recipes require parameter values");
       if (calculation != null && !calculation.isBlank())
@@ -67,9 +74,16 @@ public class MetricSettlementService {
     }
     Object source = switch (kind) {
       case "files" -> QuerySourceSnapshot.filesJson(FunctionPackage.parseFilesInput(recipe.get("files")));
-      case "python" -> QuerySourceSnapshot.filesJson(List.of(new FunctionFile(FunctionPackage.ENTRY_PATH, recipe.getString("code"))));
+      case "python" -> {
+        String code = recipe.getString("code");
+        if (code == null || code.isBlank())
+          throw new IllegalArgumentException("Python dataset recipes require non-blank code");
+        yield QuerySourceSnapshot.filesJson(List.of(new FunctionFile(FunctionPackage.ENTRY_PATH, code)));
+      }
       default -> throw new IllegalArgumentException("Unsupported dataset recipe: " + kind);
     };
+    if (adopt && definitions != null)
+      definitions.require(definitions.subject(user), new Create(Kind.METRIC));
     var task = JSONObject.of("question", question, "source", source,
         "parameters", recipe.getJSONObject("parameters"),
         "calculation", calculation, "outputShape", input.get("outputShape"));
@@ -80,7 +94,9 @@ public class MetricSettlementService {
         denominators, null handling and output meaning. Equal preview values are not equivalence.
         If equivalent, return kind=reuse with that metricId, its current revision and typed parameters.
         Otherwise return kind=create with a tested final files bundle using the dataset-settlement
-        result contract in metricview-generation. Implement only the requested calculation and result
+        result contract in metricview-generation: list every tested file in filePaths with its
+        outputs/ prefix (for example ["outputs/query.json"] or ["outputs/main.py", "outputs/queries/sales.json"]),
+        not bare package-relative paths from source. Implement only the requested calculation and result
         shape; do not add unrequested analyses, derived columns or rows. Cards do not calculate values.
         When outputShape.cardKind is chart, keep output rows at the chart's requested grain. Never
         append grand-total, subtotal or summary rows as extra chart categories. A separate metric card

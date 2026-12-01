@@ -9,7 +9,7 @@ import { ElOption, ElSelect } from "element-plus/es/components/select/index";
 import { useI18n } from "vue-i18n";
 import type { DashboardListItem } from "@ontomato/contracts/dashboard";
 import { addChartFileToDashboard, fetchDashboardGroups, fetchDashboardList } from "../api";
-import { cardError, cardErrorHeadline, type CardError } from "./utils/metricCard";
+import { cardError, dialogErrorSummary, type CardError } from "./utils/metricCard";
 
 /**
  * Puts a conversation chart file on a dashboard as it is: into a group of an existing one, or as a new one. The file
@@ -18,7 +18,7 @@ import { cardError, cardErrorHeadline, type CardError } from "./utils/metricCard
 const props = defineProps<{ sessionId: string; runId: string; artifactId: string; title: string; caption?: string }>();
 const visible = defineModel<boolean>({ required: true });
 const emit = defineEmits<{ added: [dashboardId: string] }>();
-const { t } = useI18n();
+const { t, locale } = useI18n();
 
 const NEW = "__new__";
 const dashboards = ref<DashboardListItem[]>([]);
@@ -29,7 +29,7 @@ const loading = ref(false);
 const saving = ref(false);
 const creating = computed(() => dashboardId.value === NEW);
 const failure = ref<CardError | null>(null);
-const failureHeadline = computed(() => (failure.value ? cardErrorHeadline(failure.value, t) : null));
+const failureSummary = computed(() => (failure.value ? dialogErrorSummary(failure.value, t, locale.value) : null));
 
 watch(visible, async (open) => {
   if (!open) return;
@@ -86,9 +86,9 @@ async function confirm() {
       </el-form-item>
     </el-form>
     <p v-if="saving" class="processing" role="status">{{ t("assistant.addingChartToDashboard") }}</p>
-    <div v-if="failure" class="failure" role="alert">
-      <strong v-if="failureHeadline">{{ failureHeadline }}</strong>
-      <span>{{ failure.message }}</span>
+    <div v-if="failureSummary" class="failure" role="alert">
+      <strong>{{ failureSummary.headline }}</strong>
+      <span v-if="failureSummary.detail">{{ failureSummary.detail }}</span>
     </div>
     <template #footer>
       <el-button :disabled="saving" @click="visible = false">{{ t("common.cancel") }}</el-button>

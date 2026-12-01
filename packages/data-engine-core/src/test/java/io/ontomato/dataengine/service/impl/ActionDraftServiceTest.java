@@ -283,4 +283,36 @@ class ActionDraftServiceTest {
     assertThrows(IllegalArgumentException.class, () -> target.validate(action, rule));
     assertThrows(IllegalArgumentException.class, () -> target.definition(JSONObject.of("classDef", new JSONArray())));
   }
+
+  @Test
+  void createAcceptsPackageRelativeFilePathsUnderOutputsAndRejectsTraversal() throws Exception {
+    var owner = new OntologyAgentStore.Owner("fixture-user", "fixture-domain");
+    String session = UUID.randomUUID().toString(), run = UUID.randomUUID().toString();
+    var relativeDelivered = JSONObject.of(
+        "name", "ship order",
+        "logic", "Mark order shipped",
+        "classNames", List.of("Order"),
+        "filePaths", List.of("main.py", "helpers/calc.py"),
+        "parameters", List.of());
+    when(admin.getJSONRule(owner.domainId())).thenReturn(JSONObject.of("classDef", List.of()));
+    when(runtime.run(owner.domainId(), run))
+        .thenReturn(JSONObject.of("run", JSONObject.of("status", "stopped")));
+    artifact(owner, session, run, "outputs%2Fresult.json", "result", relativeDelivered.toJSONString());
+    artifact(owner, session, run, "outputs%2Fmain.py", "main", code);
+    artifact(owner, session, run, "outputs%2Fhelpers%2Fcalc.py", "helper", helper);
+
+    JSONObject created = service.create(session, run, "en");
+    assertEquals(files, created.getObject("action", Action.class).getFunction().getFiles());
+
+    var traversalDelivered = JSONObject.of(
+        "name", "ship order",
+        "logic", "Mark order shipped",
+        "classNames", List.of("Order"),
+        "filePaths", List.of("../secret.py"),
+        "parameters", List.of());
+    artifact(owner, session, run, "outputs%2Fresult.json", "result-bad", traversalDelivered.toJSONString());
+    AgentHttpException rejected = assertThrows(AgentHttpException.class, () -> service.create(session, run, "en"));
+    assertEquals(422, rejected.status());
+    assertEquals("INVALID_RESULT_PATH", rejected.code());
+  }
 }
