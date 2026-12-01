@@ -70,11 +70,26 @@ public final class MetricViewForm {
     fields.add(textField("/function/name", text(langService, lang, "PanelForm.functionName"), false, false, readOnlyReason, null));
     fields.add(
         PanelFormFields.field(
-            "/function/queryPackage",
-            text(langService, lang, "PanelForm.queryPackage"),
-            PanelFormFields.code("json"),
-            PanelFormFields.schema("object"),
+            "/function/files",
+            text(langService, lang, "PanelForm.files"),
+            PanelFormFields.codeFiles(),
+            PanelFormFields.arraySchema(PanelFormFields.schema("object")),
             true,
+            readOnlyReason != null,
+            readOnlyReason,
+            null,
+            false));
+    fields.add(
+        PanelFormFields.field(
+            "/function/parameters",
+            text(langService, lang, "PanelForm.parameters"),
+            PanelFormFields.objectArray(
+                FunctionForm.parameterFields(lang, langService, readOnlyReason),
+                FunctionForm.defaultParameter(),
+                null,
+                "inline"),
+            PanelFormFields.arraySchema(PanelFormFields.schema("object")),
+            false,
             readOnlyReason != null,
             readOnlyReason,
             null,
@@ -204,11 +219,10 @@ public final class MetricViewForm {
       return;
     }
     JSONObject function = values.getJSONObject("function");
+    FunctionForm.checkFiles(function.get("files"), errors, "/function");
+    FunctionForm.checkParameters(function.get("parameters"), errors, "/function");
     JSONObject returnDef = errors.objectField(function, "returnDef", "/function/returnDef");
     if (returnDef != null) errors.objectField(returnDef, "columnLabels", "/function/returnDef/columnLabels");
-    Object queryPackage = function.get("queryPackage");
-    if (queryPackage == null) errors.required("/function/queryPackage", "queryPackage is required");
-    else if (!(queryPackage instanceof Map<?, ?>)) errors.invalidObject("/function/queryPackage", "expected an object");
   }
 
   private static void checkBindingShapes(JSONObject values, PanelFormErrors errors) {
@@ -245,9 +259,7 @@ public final class MetricViewForm {
 
   /** The parameter definitions with a name; a malformed draft contributes only the ones it states well. */
   private static JSONArray parameterDefs(JSONObject function) {
-    JSONObject queryPackage = object(function, "queryPackage");
-    JSONObject manifest = queryPackage == null ? null : object(queryPackage, "manifest");
-    Object raw = manifest == null ? null : manifest.get("parameterDefs");
+    Object raw = function.get("parameters");
     JSONArray defs = new JSONArray();
     if (raw instanceof List<?> list)
       for (Object item : list)
@@ -269,7 +281,7 @@ public final class MetricViewForm {
           JSONObject.of("type", JSONArray.of("array", "null"), "items", PanelFormFields.schema("string"));
       case Parameter.TYPE_NUMBER_ARRAY ->
           JSONObject.of("type", JSONArray.of("array", "null"), "items", PanelFormFields.schema("number"));
-      case Parameter.TYPE_ONTOOBJ, Parameter.TYPE_VECTOR ->
+      case Parameter.TYPE_ONTOOBJ ->
           JSONObject.of("type", JSONArray.of("object", "null"));
       case Parameter.TYPE_DATASET ->
           JSONObject.of("type", JSONArray.of("array", "null"), "items", PanelFormFields.schema("object"));
@@ -300,6 +312,7 @@ public final class MetricViewForm {
     properties.put("matchQuestions", PanelFormFields.arraySchema(PanelFormFields.schema("string")));
     properties.put("function", PanelFormFields.schema("object"));
     properties.put("bindings", PanelFormFields.arraySchema(PanelFormFields.schema("object")));
+    properties.put("explanationRef", PanelFormFields.schema("string"));
     return JSONObject.of(
         "method", "POST",
         "path", "/metricView/save",

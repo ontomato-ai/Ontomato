@@ -111,7 +111,6 @@ function makePanel(id: string, name: string): ProductPanel {
 const ontologyFrame = makePanel("builtin-product-ontology-frame", "Ontology frame");
 const objectsPanel = makePanel("builtin-product-ontology-objects", "Object types");
 const relationsPanel = makePanel("builtin-product-ontology-relations", "Relation types");
-const opsFrame = makePanel("builtin-product-ops-frame", "Ops frame");
 
 const objectsUse: ApplicationPanelUse = {
   id: "ontology-objects",
@@ -127,20 +126,6 @@ const relationsUse: ApplicationPanelUse = {
   path: "/ontology/relations",
   names: { en: "Relation types" },
 };
-const opsDiagnosisUse: ApplicationOpenResponse["use"] = {
-  id: "ops-diagnosis",
-  names: { en: "ops-diagnosis" },
-  pageKey: "ops-diagnosis",
-  kind: "frame-conversation",
-  path: "/ops/diagnosis",
-};
-const opsTestNativeUse: ApplicationOpenResponse["use"] = {
-  id: "ops-test-run",
-  pageKey: "ops-test-run",
-  kind: "native",
-  path: "/ops/test",
-  names: { en: "Test Execution" },
-};
 
 const layoutLabels = {
   back: "Back", more: "More", collapse: "Collapse",
@@ -151,7 +136,6 @@ const layoutLabels = {
   pages: "Pages", save: "Save", discard: "Discard", unsavedChanges: "Unsaved",
   copyExternalLink: "Copy link", externalLinkCopied: "Copied",
 };
-
 function openResponse(
   applicationId: string,
   use: ApplicationOpenResponse["use"],
@@ -408,189 +392,5 @@ describe("single application-entry open, cohort route sharing, and outer frame r
     }
   });
 
-  it("shares the guarded native route opening response with PlatformLayout and ApplicationFrameHost using the real non-native anchor use", async () => {
-    const requests: string[] = [];
-    vi.stubGlobal("fetch", async (input: string | URL) => {
-      const url = new URL(String(input), "http://localhost");
-      requests.push(url.pathname + url.search);
-      if (url.pathname === "/api/product-panels/application-entry") {
-        return Response.json(openResponse("operations", opsTestNativeUse, {
-          framePanelId: opsFrame.id,
-          frame: opsFrame,
-          content: null,
-          allowStandalone: false,
-          names: { en: "Operations diagnosis" },
-          panelUses: [opsDiagnosisUse, opsTestNativeUse],
-        }));
-      }
-      throw new Error(`Unexpected extra request: ${url.pathname}${url.search}`);
-    });
 
-    const apps: PlatformAppDeclaration[] = [{
-      id: "operations",
-      label: "Operations diagnosis",
-      icon: "diagnosis",
-      category: "admin",
-      prefix: "/ops",
-      framePanelId: opsFrame.id,
-      allowStandalone: false,
-      groups: [],
-    }];
-
-    const router = createRouter({
-      history: createMemoryHistory(),
-      routes: [{
-        ...platformRoutes.layout,
-        component: RouterView,
-        children: [{
-          path: "/ops/test",
-          meta: { ownHeader: true, entryPath: "/ops/test" },
-          component: defineComponent({ render: () => h("div", { class: "native-autotest" }, "autotest") }),
-        }],
-      }],
-    });
-    installCatalogueEntryGuard(router);
-
-    await router.push("/ops/test?standalone=1");
-    const wrapper = mount(defineComponent({
-      setup() {
-        return () => h(PlatformLayout, {
-          apps,
-          shownPage: { title: "Test Execution", ownHeader: true },
-          account: null,
-          preferences: { locales: ["en"], locale: "en", setLocale: () => {}, theme: "light", setTheme: () => {} },
-          labels: layoutLabels,
-          pageActions: null,
-        });
-      },
-    }), { global: { plugins: [router, workbenchI18n()] } });
-
-    try {
-      await flushPromises();
-
-      // Single application-entry call from guard; zero extra panel/snapshot/catalog fetches.
-      expect(requests).toEqual(["/api/product-panels/application-entry?path=%2Fops%2Ftest"]);
-      expect(wrapper.find(".platform-rail").exists()).toBe(true);
-      expect(router.currentRoute.value.query.standalone).toBeUndefined();
-      expect(wrapper.find(".native-autotest").exists()).toBe(true);
-
-      // Frame uses the real non-native entry from menu.panelUses (`ops-diagnosis`) and bundled frame definition.
-      const frameHosts = mountedHosts.filter((item) => item.kind === "frame");
-      expect(frameHosts).toHaveLength(1);
-      expect(frameHosts[0]).toMatchObject({
-        panelId: opsFrame.id,
-        useId: opsDiagnosisUse.id,
-        currentEntry: {
-          applicationId: "operations",
-          useId: opsTestNativeUse.id,
-          pageKey: opsTestNativeUse.pageKey,
-          kind: "native",
-          path: "/ops/test",
-        },
-        reconciled: true,
-      });
-    } finally {
-      wrapper.unmount();
-    }
-  });
-
-  it("mounts a cold native detail route and a frame-conversation route directly from the single opening response without catalog fetches", async () => {
-    const requests: string[] = [];
-    vi.stubGlobal("fetch", async (input: string | URL) => {
-      const url = new URL(String(input), "http://localhost");
-      requests.push(url.pathname + url.search);
-      if (url.pathname === "/api/product-panels/application-entry") {
-        const path = url.searchParams.get("path");
-        if (path === "/ops/test") {
-          return Response.json(openResponse("operations", opsTestNativeUse, {
-            framePanelId: opsFrame.id,
-            frame: opsFrame,
-            content: null,
-            allowStandalone: true,
-            names: { en: "Operations diagnosis" },
-            panelUses: [opsTestNativeUse],
-          }));
-        }
-        if (path === "/ops/diagnosis") {
-          return Response.json(openResponse("operations", opsDiagnosisUse, {
-            framePanelId: opsFrame.id,
-            frame: opsFrame,
-            content: null,
-            allowStandalone: false,
-            names: { en: "Operations diagnosis" },
-            panelUses: [opsDiagnosisUse, opsTestNativeUse],
-          }));
-        }
-      }
-      throw new Error(`Unexpected extra request: ${url.pathname}${url.search}`);
-    });
-
-    const router = createRouter({
-      history: createMemoryHistory(),
-      routes: [
-        {
-          ...platformRoutes.layout,
-          component: RouterView,
-          children: [{
-            path: "/ops/test/:runId",
-            meta: { ownHeader: true, page: "/ops/test", entryPath: "/ops/test" },
-            component: defineComponent({ render: () => h("div", { class: "native-detail" }, "detail") }),
-          }],
-        },
-        unknownAddressRoute,
-      ],
-    });
-    installCatalogueEntryGuard(router);
-    router.beforeEach(panelEntryGuard(router));
-
-    // 1. Cold standalone native detail route with empty apps list mounts outer frame from routeOpened.
-    await router.push("/ops/test/run-1?standalone=1");
-    const wrapper = mount(defineComponent({
-      setup() {
-        const framed = provideApplicationFrame();
-        return () => h(PlatformLayout, {
-          apps: [],
-          shownPage: { title: "Test Execution", ownHeader: true },
-          account: null,
-          preferences: { locales: ["en"], locale: "en", setLocale: () => {}, theme: "light", setTheme: () => {} },
-          labels: layoutLabels,
-          pageActions: null,
-          appFramed: framed.value,
-        });
-      },
-    }), { global: { plugins: [router, workbenchI18n()] } });
-
-    try {
-      await flushPromises();
-      expect(requests).toEqual(["/api/product-panels/application-entry?path=%2Fops%2Ftest"]);
-      expect(wrapper.find(".platform-rail").exists()).toBe(false);
-      expect(wrapper.find(".native-detail").exists()).toBe(true);
-      expect(mountedHosts.filter((item) => item.kind === "frame")).toHaveLength(1);
-      expect(mountedHosts[0]).toMatchObject({
-        panelId: opsFrame.id,
-        label: "Operations diagnosis",
-        currentEntry: {
-          applicationId: "operations",
-          useId: opsTestNativeUse.id,
-          pageKey: opsTestNativeUse.pageKey,
-          kind: "native",
-          path: "/ops/test",
-        },
-        reconciled: true,
-      });
-
-      // 2. Switching within the same app to a frame-conversation route reuses the outer frame and leaves standalone mode.
-      await router.push("/ops/diagnosis");
-      await flushPromises();
-      expect(requests).toEqual([
-        "/api/product-panels/application-entry?path=%2Fops%2Ftest",
-        "/api/product-panels/application-entry?path=%2Fops%2Fdiagnosis",
-      ]);
-      expect(wrapper.find(".platform-rail").exists()).toBe(true);
-      expect(mountedHosts.filter((item) => item.kind === "frame")).toHaveLength(1);
-      expect(mountedHosts.filter((item) => item.kind === "content")).toHaveLength(0);
-    } finally {
-      wrapper.unmount();
-    }
-  });
 });

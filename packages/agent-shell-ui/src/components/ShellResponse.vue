@@ -273,10 +273,7 @@ async function submit(value: ShellFeedbackValue) {
             <ThumbsDown :size="15" />
           </button>
         </template>
-        <SlotOutlet
-          :content="shell.slots.messageActions"
-          :scope="messageActionScope"
-        />
+        <SlotOutlet :content="shell.slots.messageActions" :scope="messageActionScope" />
       </div>
       <div v-if="finishedTimestamp || usageSummary" class="response-meta">
         <time
@@ -467,10 +464,14 @@ button.process-toggle:focus-visible {
   flex-wrap: wrap;
   gap: var(--spacing-xs) var(--spacing-sm);
 }
+.actions:has(.sdk-result-actions) { display: contents; }
+.response-footer :deep(.sdk-result-actions) { order: 1; flex-basis: 100%; }
 .response > .response-text:has(.artifact-card, .inline-artifact) + .response-footer {
   margin-top: calc(var(--conversation-block-gap) - var(--conversation-process-gap));
 }
 .actions {
+  flex-wrap: wrap;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: var(--spacing-xs);

@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, ref } from "vue";
 import { CalendarClock, Check, ExternalLink, SquarePen, Trash2, MoreHorizontal, Pencil, X } from "lucide-vue-next";
 import type { AgentHostAgent, AgentHostSession } from "@ontomato/contracts/agent-host";
 import type { ShellBottomEntry, ShellLabels, ShellWorkbenchDeclaration } from "../types";
+import { writtenText } from "../page-context";
 import { featureIcon } from "../icons";
 import AgentPicker from "./AgentPicker.vue";
 
@@ -74,6 +75,22 @@ const emit = defineEmits<{
 }>();
 /** The pages the column offers as entries; a page the host only opens beside the conversation is not one. */
 const listedFeatures = computed(() => props.workbench.features.filter((feature) => feature.listed !== false));
+/*
+ * A conversation's title is its first message as stored, and a message written beside a page ends with the page's
+ * context line — the agent's, not the reader's. The bubble already hides it there; the row, the rename draft and the
+ * delete confirmation name the conversation by what the reader actually wrote, with the same reader-side reading.
+ */
+const written = (text: string) => writtenText(text, {
+  page: props.labels.pageContext,
+  pageAddress: props.labels.pageContextAddress,
+  selection: props.labels.selectionContext,
+  highlight: props.labels.highlightContext,
+  state: props.labels.stateContext,
+  forms: props.labels.formsContext,
+  file: props.labels.fileContext,
+  closed: props.labels.pageContextClosed,
+}).trim();
+const sessionTitle = (session: AgentHostSession) => written(session.title) || session.title;
 const deletingSession = ref<AgentHostSession | null>(null);
 const deleteDialog = ref<HTMLDialogElement | null>(null);
 const sessionMenu = ref<string | null>(null);
@@ -137,7 +154,7 @@ async function toggleSessionMenu(id: string, event: MouseEvent) {
 function beginRename(session: AgentHostSession) {
   closeSessionMenu();
   editingSession.value = session.id;
-  draftTitle.value = session.title;
+  draftTitle.value = sessionTitle(session);
   void nextTick(() => {
     renameDialog.value?.showModal?.();
     const input = renameDialog.value?.querySelector<HTMLInputElement>('input');
@@ -153,6 +170,11 @@ function saveRename(id: string) {
 
 
 /** The open conversation's panel-operation choice, on its own row; a delegated conversation has none of its own. */
+function startsGroup(index: number): boolean {
+  const feature = listedFeatures.value[index];
+  return Boolean(feature?.group) && feature.group !== listedFeatures.value[index - 1]?.group;
+}
+
 function panelChoice(session: AgentHostSession) {
   const choice = props.panelConfirmation;
   return choice?.sessionId === session.id && session.origin !== "delegated" ? choice : null;
@@ -196,20 +218,22 @@ onBeforeUnmount(() => {
 <template>
   <div ref="navRoot" class="shell-nav-body">
     <div class="nav-entries">
-    <!--
-      The head: the agent the conversation runs on, chosen here — the one place in the application that changes it — or,
-      for an application that runs on a single agent, its name.
-    -->
-    <AgentPicker
-      v-if="hasPicker"
-      :agents="agents"
-      :agent-id="agentId"
-      :current-agent="currentAgent"
-      :label="labels.agent"
-      @select="emit('selectAgent', $event)"
-    />
-    <div v-else-if="!$slots['agent-picker']" class="column-head">{{ title }}</div>
-    <slot name="agent-picker" />
+      <!--
+        The head: the agent the conversation runs on, chosen here — the one place in the application that changes it — or,
+        for an application that runs on a single agent, its name.
+      -->
+      <div class="nav-head">
+        <AgentPicker
+          v-if="hasPicker"
+          :agents="agents"
+          :agent-id="agentId"
+          :current-agent="currentAgent"
+          :label="labels.agent"
+          @select="emit('selectAgent', $event)"
+        />
+        <div v-else-if="!$slots['agent-picker']" class="column-head">{{ title }}</div>
+        <slot name="agent-picker" />
+      </div>
 
     <button
       v-if="conversations"
@@ -222,7 +246,8 @@ onBeforeUnmount(() => {
       <span class="nav-label">{{ labels.newConversation }}</span>
     </button>
 
-    <template v-for="feature in listedFeatures" :key="feature.id">
+    <template v-for="(feature, index) in listedFeatures" :key="feature.id">
+      <div v-if="startsGroup(index)" class="nav-group">{{ feature.group }}</div>
       <a v-if="feature.availability === 'link'" class="nav-item" :href="feature.href" target="_blank" rel="noopener">
         <component :is="featureIcon(feature.icon)" :size="16" aria-hidden="true" />
         <span class="nav-label">{{ feature.label }}</span>
@@ -278,7 +303,7 @@ onBeforeUnmount(() => {
               @click="emit('selectSession', session.id)"
             >
               <span v-if="session.latestRun?.status === 'running' || session.latestRun?.delegatedRunning" class="running" aria-hidden="true" />
-              <span class="session-title">{{ session.title || labels.newConversation }}</span>
+              <span class="session-title">{{ session.title ? sessionTitle(session) : labels.newConversation }}</span>
               <span
                 v-if="session.origin === 'scheduled'"
                 class="session-origin"
@@ -335,7 +360,7 @@ onBeforeUnmount(() => {
     <dialog v-if="deletingSession" ref="deleteDialog" class="rename-dialog delete-dialog" :aria-label="labels.deleteConfirm" aria-describedby="delete-session-title" @cancel.prevent="cancelDelete">
       <form class="rename-form" @submit.prevent="confirmDelete">
         <header><h2>{{ labels.deleteConfirm }}</h2><button type="button" class="dialog-close" :aria-label="labels.close" @click="cancelDelete"><X :size="18" /></button></header>
-        <div id="delete-session-title" class="delete-body">{{ deletingSession.title || labels.newConversation }}</div>
+        <div id="delete-session-title" class="delete-body">{{ deletingSession.title ? sessionTitle(deletingSession) : labels.newConversation }}</div>
         <footer><button type="button" class="dialog-action delete-cancel" @click="cancelDelete">{{ labels.cancel }}</button><button type="submit" class="dialog-action delete-confirm">{{ labels.deleteSession }}</button></footer>
       </form>
     </dialog>
@@ -367,14 +392,30 @@ onBeforeUnmount(() => {
   min-height: 0;
   gap: 2px;
 }
+.nav-entries {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.nav-head {
+  margin-bottom: 10px;
+}
 .column-head {
   display: flex;
   align-items: center;
   min-height: 36px;
   padding: 0 10px;
-  font-size: var(--text-lg);
-  font-weight: var(--font-semibold);
+  font-size: var(--text-xl);
+  font-weight: var(--font-bold);
+  line-height: var(--leading-xl);
   color: var(--el-text-color-primary);
+}
+.nav-group {
+  padding: 12px 10px 4px;
+  font-size: var(--text-xs);
+  font-weight: var(--font-semibold);
+  line-height: var(--leading-xs);
+  color: var(--el-text-color-tertiary);
 }
 .nav-item {
   display: flex;
@@ -407,8 +448,7 @@ onBeforeUnmount(() => {
   color: var(--el-text-color-primary);
   font-weight: var(--font-semibold);
 }
-.nav-item.active svg,
-.nav-item.primary svg {
+.nav-item.active svg {
   color: var(--brand-link);
 }
 .nav-item.active:hover { background: var(--shell-panel-selected-hover); }
@@ -495,7 +535,8 @@ onBeforeUnmount(() => {
 .session-rename { display: flex; align-items: center; gap: 4px; width: 100%; padding: 4px; box-sizing: border-box; }
 .session-rename input { width: 100%; min-width: 0; height: 28px; box-sizing: border-box; border: 1px solid var(--el-color-primary); border-radius: var(--radius-sm); background: var(--el-bg-color); color: var(--el-text-color-primary); font: inherit; }
 .session-rename button { flex: 0 0 24px; display: grid; place-items: center; border: 0; background: transparent; color: var(--el-text-color-secondary); }
-.rename-dialog { position: fixed; inset: 0; box-sizing: border-box; width: min(420px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); margin: auto; padding: 0; overflow: auto; border: 1px solid var(--el-border-color-light); border-radius: var(--radius-lg); background: var(--el-bg-color-overlay); color: var(--el-text-color-primary); box-shadow: var(--elevation-modal); }
+.rename-dialog { position: fixed; inset: 0; box-sizing: border-box; width: min(var(--dialog-min-width, 560px), calc(100vw - 32px)); max-height: calc(100dvh - 32px); margin: auto; padding: 0; overflow: auto; border: 1px solid var(--el-border-color-light); border-radius: var(--radius-lg); background: var(--el-bg-color-overlay); color: var(--el-text-color-primary); box-shadow: var(--elevation-modal); }
+.delete-dialog { width: min(420px, calc(100vw - 32px)); }
 .rename-dialog::backdrop { background: var(--el-overlay-color-lighter); }
 .rename-form header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 20px; border-bottom: 1px solid var(--el-border-color-lighter); }
 .rename-form h2 { margin: 0; font-size: var(--text-title); line-height: var(--leading-title); font-weight: var(--font-semibold); }

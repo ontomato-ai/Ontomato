@@ -111,7 +111,7 @@ const deleteSkillImpact: PanelImpactInspector = {
 };
 
 const skillPackageUpload = {
-  input: "file", accept: [{ mime: "application/zip", extension: ".zip" }], maxBytes: 20 * 1024 * 1024,
+  input: "/file", accept: [{ mime: "application/zip", extension: ".zip" }], maxBytes: 20 * 1024 * 1024,
 } satisfies PanelUploadDeclaration;
 const importInputSchema = z.object({
   file: panelFileInputSchema,
@@ -155,7 +155,7 @@ export const skillServerOperations = [
     batch: false,
     targetType: SKILL,
     targetSchema: z.null(),
-    upload: skillPackageUpload,
+    uploads: [skillPackageUpload],
     inputSchema: importInputSchema,
     resultSchema: importResultSchema,
     inspectImpact: importSkillImpact,

@@ -24,6 +24,14 @@ export function ensureRuntimeCredentials(root, env) {
       "ontology-query.env",
       ["ONTOMATO_QUERY_SERVICE_TOKEN", "ONTOMATO_QUERY_SIGNING_KEY"],
     ],
+    [
+      "enterprise-auth.env",
+      [
+        "SA_TOKEN_JWT_SECRET",
+        "ONTOMATO_AUTH_SALT",
+        "ONTOMATO_INITIAL_SUPER_ADMIN_PASSWORD",
+      ],
+    ],
   ]) {
     const file = join(dir, name),
       text = existsSync(file) ? readFileSync(file, "utf8") : "",

@@ -9,9 +9,11 @@ import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
 import io.ontomato.dataengine.bean.action.Action;
 import io.ontomato.dataengine.bean.function.Function;
+import io.ontomato.dataengine.bean.function.FunctionFile;
 import io.ontomato.dataengine.dao.ActionDao;
 import io.ontomato.dataengine.dao.FunctionDao;
-import io.ontomato.dataengine.service.AdminService;
+import io.ontomato.dataengine.service.FunctionCodeExplanationService;
+import io.ontomato.dataengine.service.FunctionPackage;
 import io.ontomato.dataengine.service.scheduling.OntologyScheduleReferences;
 import io.ontomato.dataengine.service.LangService;
 import io.ontomato.dataengine.service.OwnerFieldRefusal;
@@ -19,9 +21,7 @@ import io.ontomato.dataengine.service.agent.OntologyAgentStore.Owner;
 import io.ontomato.dataengine.service.agent.OntologyGenerationService;
 import io.ontomato.dataengine.service.agent.OntologyAgentStore;
 import java.util.function.Supplier;
-import io.ontomato.dataengine.util.CodeHashUtil;
 import java.util.List;
-import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -60,14 +60,19 @@ class ActionExplanationReuseTest {
     ReflectionTestUtils.setField(service, "authorization", mock(ActionAuthorization.class));
     ReflectionTestUtils.setField(service, "actionDao", actions);
     ReflectionTestUtils.setField(service, "generationService", generation);
+    ReflectionTestUtils.setField(service, "scheduledReferences", mock(OntologyScheduleReferences.class));
     ReflectionTestUtils.setField(service, "langService", mock(LangService.class));
+  }
+
+  private static String hash(String code) {
+    return FunctionPackage.hash(List.of(new FunctionFile(FunctionPackage.ENTRY_PATH, code)));
   }
 
   private Action draft() {
     var function = new Function();
     function.setOperation(Function.OPERATION_WRITE);
     function.setDomainId("domain-a");
-    function.setCode(CODE);
+    function.setFiles(List.of(new FunctionFile(FunctionPackage.ENTRY_PATH, CODE)));
     var action = new Action();
     action.setDomainId("domain-a");
     action.setStatus(Action.STATUS_PENDING_REVIEW);
@@ -81,6 +86,7 @@ class ActionExplanationReuseTest {
         "explanationVersion", explanationVersion,
         "acceptedResultRef", "run-1",
         "acceptedResult", JSONObject.of(
+            "operation", Function.OPERATION_WRITE,
             "codeSegments", segments,
             "businessMeaning", JSONObject.of("operations", List.of("Approve the expense"), "negativeEffect", "")));
   }
@@ -88,7 +94,7 @@ class ActionExplanationReuseTest {
   @Test
   void reusesTheExplanationAcceptedForThisCode() throws Exception {
     when(generation.explanationEvidence("run-1", owner))
-        .thenReturn(evidence(CodeHashUtil.sha256(CODE), Action.EXPLANATION_VERSION));
+        .thenReturn(evidence(hash(CODE), Function.EXPLANATION_VERSION));
     when(actions.saveDraft(any(), anyString())).thenAnswer(call -> call.getArgument(0));
 
     Action saved = service.save(draft(), "run-1", owner, "en");
@@ -96,9 +102,36 @@ class ActionExplanationReuseTest {
     assertEquals(Action.STATUS_PENDING_REVIEW, saved.getStatus());
     assertEquals(segments, saved.getCodeSegments());
     assertEquals(List.of("Approve the expense"), saved.getBusinessMeaning().getOperations());
-    assertEquals(CodeHashUtil.sha256(CODE), saved.getCodeHash());
-    assertEquals(Action.EXPLANATION_VERSION, saved.getExplanationVersion());
+    assertEquals(hash(CODE), saved.getCodeHash());
+    assertEquals(Function.EXPLANATION_VERSION, saved.getExplanationVersion());
     verify(generation, never()).generate(anyString(), anyString(), anyString(), anyString(), anyString(), anyString());
+  }
+
+  @Test
+  void aPartialDraftExplanationKeepsTheExistingExplanationForTheSameActionCode() throws Exception {
+    Action previous = draft();
+    previous.setId("a1");
+    previous.getFunction().setId("f1");
+    previous.setCodeSegments(segments);
+    previous.setCodeHash(hash(CODE));
+    previous.setExplanationVersion(Function.EXPLANATION_VERSION);
+    var functions = mock(FunctionDao.class);
+    ReflectionTestUtils.setField(service, "functionDao", functions);
+    when(actions.queryById("a1")).thenReturn(new Object[] {previous, "f1"});
+    when(functions.queryById("f1")).thenReturn(previous.getFunction());
+    when(actions.saveDraft(any(), anyString())).thenAnswer(call -> call.getArgument(0));
+    JSONObject partial = evidence(hash(CODE), Function.EXPLANATION_VERSION);
+    partial.getJSONObject("acceptedResult").remove("codeSegments");
+    when(generation.explanationEvidence("run-1", owner)).thenReturn(partial);
+    var submitted = draft();
+    submitted.setId("a1");
+    submitted.getFunction().setId("f1");
+
+    Action saved = service.save(submitted, "run-1", owner, "en");
+
+    assertEquals(segments, saved.getCodeSegments());
+    assertEquals(hash(CODE), saved.getCodeHash());
+    assertEquals(previous.getBusinessMeaning(), saved.getBusinessMeaning());
   }
 
   @ParameterizedTest
@@ -108,12 +141,11 @@ class ActionExplanationReuseTest {
     previous.setId("a1");
     previous.getFunction().setId("f1");
     previous.setCodeSegments(segments);
-    previous.setCodeHash(CodeHashUtil.sha256(CODE));
-    previous.setExplanationVersion(Action.EXPLANATION_VERSION);
+    previous.setCodeHash(hash(CODE));
+    previous.setExplanationVersion(Function.EXPLANATION_VERSION);
     var current = new AtomicReference<>(previous);
     var functions = mock(FunctionDao.class);
     ReflectionTestUtils.setField(service, "functionDao", functions);
-    ReflectionTestUtils.setField(service, "scheduledReferences", mock(OntologyScheduleReferences.class));
     doAnswer(call -> {
       assertTrue(inTransaction.get());
       return null;
@@ -133,40 +165,35 @@ class ActionExplanationReuseTest {
       return saved;
     });
 
-    var admin = mock(AdminService.class);
-    var lang = mock(LangService.class);
-    ReflectionTestUtils.setField(service, "adminService", admin);
-    ReflectionTestUtils.setField(service, "langService", lang);
-    Map<String, Object> rule = Map.of("datasetdesc", "fixture", "classDef", List.of(), "relationship_rule", Map.of());
-    when(admin.getJSONRule("domain-a")).thenReturn(rule);
-    when(generation.authorizedRule(rule, "domain-a")).thenReturn(rule);
-    when(lang.get("en", "lang")).thenReturn("English");
-
-    var delivery = mock(OntologyGenerationService.Generation.class);
-    when(delivery.result()).thenReturn(JSONObject.of("segs", JSONArray.of(JSONObject.of(
-        "id", "s1", "kind", "COMPUTE", "title", "Calculate", "codeRange", JSONObject.of("start", 1, "end", 2)))));
     var completed = new CompletableFuture<Boolean>();
-    when(delivery.settle(any())).thenAnswer(call -> {
+    var store = (OntologyAgentStore) ReflectionTestUtils.getField(service, "store");
+    doAnswer(call -> {
+      inTransaction.set(true);
       try {
-        boolean written = call.<OntologyGenerationService.Work<Boolean>>getArgument(0).run();
-        completed.complete(written);
-        return written;
+        Object result = call.<Supplier<?>>getArgument(0).get();
+        if (result instanceof FunctionPackage.ExplanationWrite written) completed.complete(written.saved());
+        return result;
       } catch (AssertionError error) {
         completed.completeExceptionally(error);
         throw error;
+      } finally {
+        inTransaction.remove();
       }
-    });
+    }).when(store).transaction(any());
     var finish = new CountDownLatch(1);
-    when(generation.generate(eq("explain"), anyString(), anyString(), eq("en"), eq("domain-a"), anyString()))
-        .thenAnswer(call -> {
-          assertTrue(finish.await(5, TimeUnit.SECONDS));
-          return delivery;
-        });
+    var explanations = mock(FunctionCodeExplanationService.class);
+    ReflectionTestUtils.setField(service, "explanationService", explanations);
+    when(explanations.explainFunction(any(), eq("en"))).thenAnswer(call -> {
+      assertTrue(finish.await(5, TimeUnit.SECONDS));
+      Function function = call.getArgument(0);
+      return new FunctionCodeExplanationService.ExplainedFunction(null, segments, null, null,
+          FunctionPackage.hash(function.getFiles()), Function.EXPLANATION_VERSION);
+    });
 
     Action edited = draft();
     edited.setId("a1");
     edited.getFunction().setId("f1");
-    edited.getFunction().setCode("# ontomato-python:2\nprint('edited')");
+    edited.getFunction().setFiles(List.of(new FunctionFile(FunctionPackage.ENTRY_PATH, "# ontomato-python:2\nprint('edited')")));
     edited.setCodeSegments(segments);
     try {
       Action saved = service.save(edited, null, owner, "en");
@@ -177,23 +204,23 @@ class ActionExplanationReuseTest {
       assertNull(saved.getExplanationVersion());
       if (changedAgain) {
         Action newer = draft();
-        newer.getFunction().setCode("# ontomato-python:2\nprint('newer')");
+        newer.getFunction().setFiles(List.of(new FunctionFile(FunctionPackage.ENTRY_PATH, "# ontomato-python:2\nprint('newer')")));
         current.set(newer);
       }
     } finally {
       finish.countDown();
     }
     assertEquals(!changedAgain, completed.get(5, TimeUnit.SECONDS));
-    verify(generation).captureContext(owner, "en");
+    verifyNoInteractions(generation);
     if (changedAgain) verify(actions, never()).updateExplanation(any());
-    else verify(actions).updateExplanation(argThat(item -> CodeHashUtil.sha256(
-        item.getFunction().getCode()).equals(item.getCodeHash())));
+    else verify(actions).updateExplanation(argThat(item -> FunctionPackage.hash(
+        item.getFunction().getFiles()).equals(item.getCodeHash())));
   }
 
   @Test
   void refusesAnExplanationAcceptedForOtherCode() {
     when(generation.explanationEvidence("run-1", owner))
-        .thenReturn(evidence(CodeHashUtil.sha256("# ontomato-python:2\nprint('other')"), Action.EXPLANATION_VERSION));
+        .thenReturn(evidence(hash("# ontomato-python:2\nprint('other')"), Function.EXPLANATION_VERSION));
 
     assertThrows(OwnerFieldRefusal.class, () -> service.save(draft(), "run-1", owner, "en"));
     verify(actions, never()).saveDraft(any(), anyString());
@@ -202,7 +229,7 @@ class ActionExplanationReuseTest {
   @Test
   void refusesAnExplanationOfAnOlderVersion() {
     when(generation.explanationEvidence("run-1", owner))
-        .thenReturn(evidence(CodeHashUtil.sha256(CODE), Action.EXPLANATION_VERSION - 1));
+        .thenReturn(evidence(hash(CODE), Function.EXPLANATION_VERSION - 1));
 
     assertThrows(OwnerFieldRefusal.class, () -> service.save(draft(), "run-1", owner, "en"));
     verify(actions, never()).saveDraft(any(), anyString());

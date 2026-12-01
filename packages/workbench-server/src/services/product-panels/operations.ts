@@ -22,7 +22,7 @@ import { panelFormDescriptionSchema, type PanelFormField } from "@ontomato/contr
 import { EXECUTE_OBJECT_ACTION } from "@ontomato/contracts/platform-object-types";
 import {
   AGENT_UPLOAD_UNSUPPORTED, panelFileInputSchema, panelUploadAccepted, panelUploadExtensions, panelUploadFileSchema,
-  type PanelUploadFile, type PanelUploadReceipt,
+  readPanelUploadInput, writePanelUploadInput, type PanelUploadDeclaration, type PanelUploadFile, type PanelUploadReceipt,
 } from "@ontomato/contracts/panel-upload";
 import type { PanelObjectIdentity, PanelOperationCall } from "@ontomato/contracts/panel-manifest";
 import { RuntimeClient } from "../../infrastructure/agent-runtime/client";
@@ -42,7 +42,7 @@ import { refuseDirect } from "./operation-availability";
 import { requireRegisteredPanelRoot } from "./member-path";
 import { requirePanelUseEntry } from "./application-use";
 import {
-  panelOperationUpload, panelResultProjection, type PanelBatchCalls, type PanelOperationInvocation, type SinglePanelOperationOutcome,
+  panelResultProjection, type PanelBatchCalls, type PanelOperationInvocation, type SinglePanelOperationOutcome,
   type PanelWriteServerOperation, type PanelOperationHost, type PanelOperationTarget, type PanelRecordTarget, type PanelImpactInspector,
 } from "./server-operations";
 import { panelConfirmation } from "./confirmation";
@@ -419,34 +419,60 @@ async function ownerImpact(inspector: PanelImpactInspector, host: PanelOperation
 }
 
 /**
- * Hands the owner the file the reader staged for this operation in place of the call's file input. The staged file is
- * the only kind of file input today; nothing else reaches an owner as a file.
+ * Hands the owner the files the reader staged for this operation in place of each declared file input pointer.
+ * Optional file inputs that were omitted or null stay unchanged.
  */
-async function withStagedFile(owner: AssistantOwner, ref: PanelOperationRef, handler: PanelWriteServerOperation,
-  invocation: CheckedInvocation, locale?: string,
-): Promise<{ invocation: CheckedInvocation; upload?: { id: string; file: PanelUploadFile } }> {
-  const declared = panelOperationUpload(handler);
-  if (!declared || !("call" in invocation)) return { invocation };
+async function withStagedFiles(
+  owner: AssistantOwner,
+  ref: PanelOperationRef,
+  declaredUploads: readonly PanelUploadDeclaration[] | undefined,
+  invocation: CheckedInvocation,
+  locale?: string,
+): Promise<{ invocation: CheckedInvocation; uploads: { id: string; file: PanelUploadFile }[] }> {
+  if (!declaredUploads?.length || !("call" in invocation)) return { invocation, uploads: [] };
   if ("source" in ref)
     throw new HttpError(422, "Candidate operations cannot stage an upload", "OPERATION_UPLOAD_UNSUPPORTED");
-  const { uploadId } = panelFileInputSchema.parse(invocation.call.input[declared.input]);
-  const { bytes, ...file } = await uploads.read(owner, ref, uploadId, locale);
-  const call = { ...invocation.call, input: { ...invocation.call.input, [declared.input]: { ...file, bytes } } };
-  return { invocation: { ...invocation, call }, upload: { id: uploadId, file } };
+  let nextInput = invocation.call.input;
+  const stagedUploads: { id: string; file: PanelUploadFile }[] = [];
+  for (const declared of declaredUploads) {
+    const raw = readPanelUploadInput(nextInput, declared.input);
+    if (raw === undefined || raw === null) continue;
+    const { uploadId } = panelFileInputSchema.parse(raw);
+    const { bytes, ...file } = await uploads.read(owner, ref, uploadId, locale, declared.input);
+    nextInput = writePanelUploadInput(nextInput, declared.input, { ...file, bytes });
+    stagedUploads.push({ id: uploadId, file });
+  }
+  const call = { ...invocation.call, input: nextInput };
+  return { invocation: { ...invocation, call }, uploads: stagedUploads };
 }
 
 /**
- * Keeps a file the reader picked for an operation that declares an upload, after checking it against that operation's
- * declaration. A newer file for the same operation replaces the reader's earlier one.
+ * Keeps a file the reader picked for an operation that declares upload inputs, after checking it against that input
+ * slot's declaration. A newer file for the same operation and input slot replaces the reader's earlier one.
  */
-export async function stagePanelUpload(owner: AssistantOwner, credentials: AssistantCredentials, ref: RegisteredPanelOperationRef,
+export async function stagePanelUpload(
+  owner: AssistantOwner,
+  credentials: AssistantCredentials,
+  ref: RegisteredPanelOperationRef,
   picked: { name: string; bytes: Buffer } | undefined,
+  options?: { input?: string; target?: PanelOperationCall["target"] },
 ): Promise<PanelUploadReceipt> {
   if (credentials.executionKind === "preview")
     throw new HttpError(422, PREVIEW_WRITE_MESSAGE, PREVIEW_WRITE_FORBIDDEN);
-  const { handler } = writeOperation(await operationForUse(owner, credentials, ref));
-  const declared = panelOperationUpload(handler);
-  if (!declared) throw new HttpError(422, "This operation does not take a file", "OPERATION_UPLOAD_UNSUPPORTED");
+  const current = writeOperation(await operationForUse(owner, credentials, ref, options?.target));
+  const declaredUploads = current.descriptor.uploads;
+  if (!declaredUploads?.length)
+    throw new HttpError(422, "This operation does not take a file", "OPERATION_UPLOAD_UNSUPPORTED");
+  let declared: PanelUploadDeclaration | undefined;
+  if (options?.input !== undefined) {
+    declared = declaredUploads.find(item => item.input === options.input);
+    if (!declared)
+      throw new HttpError(400, `Upload input '${options.input}' is not declared by this operation`, "OPERATION_UPLOAD_UNSUPPORTED");
+  } else if (declaredUploads.length === 1) {
+    declared = declaredUploads[0];
+  } else {
+    throw new HttpError(400, "Specify the upload input pointer when an operation declares multiple file inputs", "INVALID_REQUEST");
+  }
   const { locale } = credentials;
   if (!picked) throw new HttpError(400, tForLocale(locale, "panels.upload.fileRequired"), "UPLOAD_FILE_REQUIRED");
   const accepted = panelUploadAccepted(declared, picked.name);
@@ -460,11 +486,11 @@ export async function stagePanelUpload(owner: AssistantOwner, credentials: Assis
       "UPLOAD_TOO_LARGE", { maxBytes: declared.maxBytes });
   const file = panelUploadFileSchema.safeParse({ name: picked.name, size: picked.bytes.length, mime: accepted.mime });
   if (!file.success) throw new HttpError(400, tForLocale(locale, "panels.upload.fileInvalid"), "UPLOAD_FILE_INVALID");
-  return uploads.stage(owner, ref, { ...file.data, bytes: picked.bytes });
+  return uploads.stage(owner, ref, { ...file.data, bytes: picked.bytes }, declared.input);
 }
 
-function refuseAgentUpload(handler: PanelWriteServerOperation, locale?: string) {
-  if (panelOperationUpload(handler))
+function refuseAgentUpload(declaredUploads: readonly PanelUploadDeclaration[] | undefined, locale?: string) {
+  if (declaredUploads?.length)
     throw new HttpError(422, tForLocale(locale, "panels.upload.agentUnsupported"), AGENT_UPLOAD_UNSUPPORTED);
 }
 
@@ -475,7 +501,7 @@ export async function inspectPanelOperationImpact(owner: AssistantOwner, credent
   const concrete = materializeWriteInvocation(input, current);
   const { handler, fixedTarget } = current;
   const staged = handler.inspectImpact &&
-    await withStagedFile(owner, input, handler, confirmationInvocation(
+    await withStagedFiles(owner, input, current.descriptor.uploads, confirmationInvocation(
       validateInvocation(handler, concrete, fixedTarget), redactInvocation(concrete, current).redacted,
     ), credentials.locale);
   const impact = staged && await ownerImpact(handler.inspectImpact!, operationHost({ owner, credentials }), concreteCalls(staged.invocation));
@@ -522,12 +548,15 @@ export async function projectPanelOperationIntent(
 }
 
 async function humanConfirmation(
-  handler: PanelWriteServerOperation, host: PanelOperationHost, invocation: CheckedInvocation, upload?: PanelUploadFile,
+  handler: PanelWriteServerOperation, host: PanelOperationHost, invocation: CheckedInvocation, stagedUploads?: readonly PanelUploadFile[],
 ): Promise<PanelHumanOperationConfirmation> {
   if ("call" in invocation) {
-    // A call whose owner finds nothing to confirm goes ahead; an inspected upload also names the file it hands over.
+    // A call whose owner finds nothing to confirm goes ahead; an inspected upload also names the files it hands over.
     const details = handler.inspectImpact && await ownerImpact(handler.inspectImpact, host, [invocation.call]);
-    return details ? { kind: "impact", impact: details, ...(upload && { upload }) } : { kind: "none" };
+    const confirmationUploads = stagedUploads?.length
+      ? [stagedUploads[0]!, ...stagedUploads.slice(1)] as [PanelUploadFile, ...PanelUploadFile[]]
+      : undefined;
+    return details ? { kind: "impact", impact: details, ...(confirmationUploads && { uploads: confirmationUploads }) } : { kind: "none" };
   }
   const { executable } = await partitionBatch(host, invocation);
   const skippedCount = invocation.calls.length - executable.length;
@@ -574,7 +603,7 @@ export async function prepareHumanPanelOperation(owner: AssistantOwner, credenti
     // confirms it later, the write it executes reaches its entry as the preview.
     const { current, location } = await resolveOperationForPreparation(owner, credentials, input);
     const preview = "candidate" in location || runPreview || credentials.executionKind === "preview";
-    refuseAgentUpload(current.handler, credentials.locale);
+    refuseAgentUpload(current.descriptor.uploads, credentials.locale);
     const concrete = materializeWriteInvocation(input, current);
     const secrets = redactInvocation(concrete, current, input.secretFields);
     if (!(current.isFormSave && "call" in concrete) &&
@@ -658,9 +687,14 @@ export async function prepareHumanPanelOperation(owner: AssistantOwner, credenti
   const concrete = materializeWriteInvocation(input, current);
   const secrets = redactInvocation(concrete, current, input.secretFields);
   const prepared = confirmationInvocation(validateInvocation(current.handler, concrete, current.fixedTarget), secrets.redacted);
-  const staged = await withStagedFile(owner, input, current.handler, prepared, credentials.locale);
+  const staged = await withStagedFiles(owner, input, current.descriptor.uploads, prepared, credentials.locale);
   const confirmationCredentials = "candidate" in location ? asPreview(credentials) : credentials;
-  const confirmation = await humanConfirmation(current.handler, operationHost({ owner, credentials: confirmationCredentials }), staged.invocation, staged.upload?.file);
+  const confirmation = await humanConfirmation(
+    current.handler,
+    operationHost({ owner, credentials: confirmationCredentials }),
+    staged.invocation,
+    staged.uploads.map(item => item.file),
+  );
   const intent: PanelHumanOperationIntent = {
     intentId: randomUUID(),
     source: { kind: "human", ...(preview && { executionKind: "preview" as const }) },
@@ -770,7 +804,7 @@ export async function dispatchHumanPanelOperation(
   requireFrozenInput(invocation, current);
   const prepared = validateInvocation(current.handler, invocation, current.fixedTarget);
   // An expired or missing file refuses before the intent is claimed, so nothing is spent.
-  const staged = await withStagedFile(owner, ref, current.handler, prepared, credentials.locale);
+  const staged = await withStagedFiles(owner, ref, current.descriptor.uploads, prepared, credentials.locale);
   const view = current.handler.projectResult && await readAssistantSkillView(owner.domainId, credentials);
   // An intent a preview prepared (a preview run, or a person in a preview) stays the preview's: the person confirming it
   // does not lift the preview's refusal at the entry it reaches.
@@ -799,8 +833,10 @@ export async function dispatchHumanPanelOperation(
       ...(outcome.affected && { affected: outcome.affected }),
     });
   }
-  // A refused call keeps its file for the reader's retry, such as confirming an overwrite.
-  if (result?.outcome.kind === "success" && staged.upload) await uploads.remove(owner, staged.upload.id);
+  // A refused call keeps its files for the reader's retry, such as confirming an overwrite.
+  if (result?.outcome.kind === "success" && staged.uploads.length) {
+    for (const item of staged.uploads) await uploads.remove(owner, item.id);
+  }
   const canReceiveSecrets = credentials.token && credentials.headers?.[AGENT_EXECUTION_HEADER] === undefined;
   return result
     ? { kind: "dispatched", intentId: id, outcome: await presentOutcome({ operation: intent.operation, outcome: canReceiveSecrets ? result.outcome : result.persistedOutcome }, owner, credentials, view) }

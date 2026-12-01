@@ -176,7 +176,11 @@ describe("singleEntry application frame behavior", () => {
       },
     ];
 
-    useApplicationCatalog().applications.value = catalogFixture().filter((app) => ["operations", "dashboards"].includes(app.id));
+    useApplicationCatalog().applications.value = catalogFixture()
+      .filter((app) => ["operations", "dashboards"].includes(app.id))
+      .map((app) => app.id === "operations"
+        ? { ...app, panelUses: app.panelUses?.filter((use) => !("kind" in use && use.kind === "frame-conversation")) }
+        : app);
 
     await router.push("/ops/feedback");
     await router.isReady();

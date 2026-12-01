@@ -10,6 +10,7 @@ import type { PlatformRequests } from "./platform-objects";
 import type { ReadOperationInput } from "./read-operation-input";
 import type { PanelDownloadMime } from "@ontomato/contracts/panel-download";
 import { PANEL_UPLOADS_PATH, panelUploadReceiptSchema, type PanelUploadReceipt } from "@ontomato/contracts/panel-upload";
+import type { PanelUploadOptions } from "./operation-uploads";
 import { attachmentName, savePanelFile } from "./save-file";
 
 /*
@@ -55,10 +56,15 @@ export interface PanelHumanOperations {
   /** Runs a read-only operation and returns what it read; nothing is written and nothing reported changed. */
   read(operationId: string, call: PanelReadCall, memberPath?: PanelMemberPath, agentRun?: PanelAgentRunRef): Promise<PanelReadOperationResult>;
   /**
-   * Stages a file the reader picked for an operation that declares an upload. The receipt's `uploadId`, as
-   * `{ kind: "upload", uploadId }`, is the value of the declared file input in the write it is then prepared for.
+   * Stages a file the reader picked for an operation that declares uploads. The receipt's `uploadId`, as
+   * `{ kind: "upload", uploadId }`, is the value of the declared file input in the call it is then prepared for.
    */
-  upload(operationId: string, file: File, memberPath?: PanelMemberPath): Promise<PanelUploadReceipt>;
+  upload(
+    operationId: string,
+    file: File,
+    memberPath?: PanelMemberPath,
+    options?: PanelUploadOptions,
+  ): Promise<PanelUploadReceipt>;
   /** Freezes one write, of one call or a batch, for the host to confirm and dispatch. */
   prepare(
     operationId: string,
@@ -156,10 +162,12 @@ export function panelHumanOperations(
       }
       return readPanelOperationResponseSchema.parse(await response.json());
     },
-    async upload(operationId, file, memberPath) {
-      // The browser sets the multipart boundary; the operation travels beside the file as JSON text.
+    async upload(operationId, file, memberPath, options) {
+      // The browser sets the multipart boundary; the operation, input pointer, and optional target travel beside the file.
       const form = new FormData();
       form.set("operation", JSON.stringify(registeredRef(operationId, memberPath)));
+      if (options?.input !== undefined) form.set("input", options.input);
+      if (options?.target !== undefined && options.target !== null) form.set("target", JSON.stringify(options.target));
       form.set("file", file, file.name);
       return panelUploadReceiptSchema.parse(await answer(requests.request(PANEL_UPLOADS_PATH, { method: "POST", body: form }, "")));
     },

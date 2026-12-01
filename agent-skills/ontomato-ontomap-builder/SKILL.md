@@ -140,7 +140,7 @@ Only PostgreSQL and MySQL are supported. For other databases, prepare the same p
 
 ## Text resources and object identity
 
-The resource file and embedding belong to Ontomato; the object's vector field stores references shaped as `[{"path":"...","text":"..."}]`. Retrieval is scoped by domain/context, class name and attribute name; each resource also refers to an object key. The object must already exist and the attribute must be declared `vector`; preserve the exact primary-key value.
+The resource file and embedding belong to Ontomato; the object's vector field stores references shaped as `[{"path":"...","text":"...","name":"..."}]` (`name` carries the original filename when saved and is omitted otherwise). Retrieval is scoped by domain/context, class name and attribute name; each resource also refers to an object key. The object must already exist and the attribute must be declared `vector`; preserve the exact primary-key value.
 
 Business-data ingestion or a published Action running with its execution grant owns resource attachment, updates, and deletion. Before deploying a hand-off package, confirm which ingestion job or published Action will load its evidence files. For an Action, check its declared object key, vector field and parameters. Run it through its application form for uploads, or use the analyst skill’s `node ontomato.mjs run <actionId> @parameters.json` when it accepts JSON inputs. Read back the resulting object attachment and check that it downloads. Test-data packages can carry vector resources through the import flow below. If neither ingestion nor a published Action is available, hand the object keys, field, content and files to the resource owner.
 

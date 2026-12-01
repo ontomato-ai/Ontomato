@@ -1445,10 +1445,9 @@ public class ArangoAdapter extends SandboxDataAdapter {
 	@Override
 	@SuppressWarnings("unchecked")
 	public Map<String, Object> query(JSONObject dsl, String sandboxId, String domainId, VectorResourceDao vectorResourceDao,
-			DataRagConfig dataRagConfig) throws Exception {
+			DataRagConfig dataRagConfig, UserDataPermission permission) throws Exception {
 		boolean inSandbox = sandboxTarget != null;
 
-		UserDataPermission userDataPermission = new UserDataPermission();
 		JSONArray dsls = new JSONArray();
 		dsls.add(dsl);
 		List<Map<String, Object>> classDefs = (List<Map<String, Object>>) jsonRule.get("classDef");
@@ -1459,6 +1458,7 @@ public class ArangoAdapter extends SandboxDataAdapter {
 		DslExecutionResult result;
 		if (inSandbox) {
 			classDefs = sandboxClasses(classDefs);
+			var sandboxPermission = sandboxRows(sandboxId, classDefs, permission);
 			jsonRule.put("classDef", classDefs);
 			for (Map<String, Object> classDef : classDefs) {
 				String className = sandboxClassName(sandboxId, (String) classDef.get("className"));
@@ -1466,10 +1466,10 @@ public class ArangoAdapter extends SandboxDataAdapter {
 			}
 			String sandboxDslStr = rewriteSandboxDsl(dslStr, sandboxId);
 			result = HttpRequestUtil.executeDsl(dataRagConfig, this, sandboxDslStr, null, true, jsonRule, vectorResourceDao,
-					userDataPermission, DslExecutionMode.OPTIMIZED, domainId)[1];
+					sandboxPermission, DslExecutionMode.OPTIMIZED, domainId)[1];
 		} else {
 			result = HttpRequestUtil.executeDsl(dataRagConfig, this, dslStr, null, true, jsonRule, vectorResourceDao,
-					userDataPermission, DslExecutionMode.OPTIMIZED, domainId)[1];
+					permission, DslExecutionMode.OPTIMIZED, domainId)[1];
 		}
 
 		JSONObject data = result.data();

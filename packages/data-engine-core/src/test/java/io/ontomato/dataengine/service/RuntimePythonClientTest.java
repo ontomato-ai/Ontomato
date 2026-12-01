@@ -94,7 +94,7 @@ class RuntimePythonClientTest {
         executor, "workbenchInternalUrl", "http://data-agent:3000/");
     var result = executor.execute(
         "session",
-        "# ontomato-python:2\nfrom query_runtime import execute_dsl",
+        "# ontomato-python:2\nfrom query_runtime import query",
         1,
         "en",
         PythonAuthority.read("user", "domain").withCallerToken("caller-session-token"),
@@ -143,20 +143,29 @@ class RuntimePythonClientTest {
         .thenReturn(JSONObject.parseObject("{\"status\":\"stopped\",\"exitCode\":0,\"outputs\":[{\"name\":\"stdout\"}]}"));
     when(runtime.output(anyString(), anyString(), eq("stdout")))
         .thenReturn("{\"answer\":[{\"count\":0,\"region\":null,\"valid\":false}]}");
-    var function =
-        JSONObject.parseObject(
-            """
-{"id":"published","domainId":"domain","operation":"OPERATION_READ","description":null,"logic":null,
- "parameters":[{"name":"date","type":"TYPE_TIME","sample":null,"value":null,"classNames":null}],
- "returnDef":{"isVoid":false,"value":null,"classNames":["/sales"],"outKeyRefs":[
-   {"key":"count","className":"/sales","attrName":"count","asGroupBy":false,"statCal":true},
-   {"key":"region","className":"/sales","attrName":"region","asGroupBy":true,"statCal":false},
-   {"key":"valid","className":"/sales","attrName":"valid","asGroupBy":false,"statCal":false}]}}
-""",
-            io.ontomato.dataengine.bean.function.Function.class);
+    var function = JSONObject.parseObject("""
+        {"id":"published","domainId":"domain","operation":"OPERATION_READ",
+         "parameters":[{"name":"date","type":"TYPE_TIME"}],
+         "returnDef":{"isVoid":false,"classNames":["/sales"]}}
+        """, io.ontomato.dataengine.bean.function.Function.class);
     function.setDomainId("domain");
-    function.setCode("# ontomato-python:2\nfrom query_runtime import execute_dsl, parameters");
+    var files = java.util.List.of(new io.ontomato.dataengine.bean.function.FunctionFile("main.py", "# ontomato-python:2\nfrom query_runtime import query, parameters"));
+    function.setFiles(files);
+    var schema = java.util.List.<java.util.Map<String, Object>>of(
+        JSONObject.of("className", "/sales", "attrs", java.util.List.of(
+            JSONObject.of("name", "count"), JSONObject.of("name", "region"), JSONObject.of("name", "valid"))));
+    var columns = new com.alibaba.fastjson2.JSONArray();
+    java.util.Map.of("count", "aggregate", "region", "group", "valid", "detail").forEach((key, use) ->
+        columns.add(JSONObject.of("key", key, "transform", "Read " + key, "sources",
+            com.alibaba.fastjson2.JSONArray.of(JSONObject.of("className", "/sales", "attrName", key, "use", use)))));
+    function.getReturnDef().setSourceAnalysis(FunctionPackage.toSourceAnalysis(columns, null, schema));
+    function.setCodeSegments(com.alibaba.fastjson2.JSONArray.of(JSONObject.of("id", "s1", "file", "main.py", "kind", "QUERY", "title", "Run", "codeRange", JSONObject.of("start", 1, "end", 2))));
+    function.setCodeHash(FunctionPackage.hash(files));
+    function.setExplanationVersion(io.ontomato.dataengine.bean.function.Function.EXPLANATION_VERSION);
+    var ontology = mock(OntologyQueryService.class);
+    when(ontology.rule(any())).thenReturn(java.util.Map.of("classDef", schema));
     var service = new io.ontomato.dataengine.service.impl.ABCProgramServiceImpl();
+    org.springframework.test.util.ReflectionTestUtils.setField(service, "ontology", ontology);
     org.springframework.test.util.ReflectionTestUtils.setField(
         service, "pythonExecuteService", new PythonExecuteServiceImpl(runtime, grants));
     var permission = new io.ontomato.dataengine.service.sys.bean.permission.UserDataPermission();
@@ -168,14 +177,23 @@ class RuntimePythonClientTest {
     assertNull(rows.getJSONObject(0).get("region"));
     assertEquals(false, rows.getJSONObject(0).get("valid"));
     permission.setFullData(false);
+    assertThrows(
+        org.springframework.web.server.ResponseStatusException.class,
+        () -> service.execute("function-session-denied", function, "user", permission, null, "en", 1, "domain"));
+    var fields = new io.ontomato.dataengine.service.sys.bean.permission.FieldPermission("/sales");
+    fields.getGroupableColumns().addAll(java.util.List.of("count", "region", "valid"));
+    permission.addFieldPermission(fields);
     rows =
         (com.alibaba.fastjson2.JSONArray)
             service
                 .execute(
                     "function-session-2", function, "user", permission, null, "en", 1, "domain")[0];
-    assertEquals("****", rows.getJSONObject(0).getString("count"));
-    verify(grants, times(2)).issueExecution(argThat(a -> a.userId().equals("user") && a.domainId().equals("domain") && a.purpose().equals("user-read") && a.classNames().isEmpty() && a.sandboxId()==null), anyString(), anyLong());
-    function.setCode("print('old protocol')");
+    assertEquals(0, rows.getJSONObject(0).getIntValue("count"));
+    assertNull(rows.getJSONObject(0).get("region"));
+    assertEquals("****", rows.getJSONObject(0).getString("valid"));
+    verify(grants, times(1)).issueExecution(argThat(a -> a.userId().equals("user") && a.domainId().equals("domain") && a.purpose().equals("user-read") && a.classNames().isEmpty() && a.sandboxId()==null), anyString(), anyLong());
+    verify(grants, times(1)).issueExecution(argThat(a -> a.userId().equals("user") && a.domainId().equals("domain") && a.purpose().equals("user-read") && a.classNames().equals(java.util.List.of("/sales")) && a.sandboxId()==null), anyString(), anyLong());
+    function.setFiles(java.util.List.of(new io.ontomato.dataengine.bean.function.FunctionFile("main.py", "print('old protocol')")));
     assertThrows(
         IllegalArgumentException.class,
         () -> service.execute("old", function, "user", permission, null, "en", 1, "domain"));
@@ -185,7 +203,7 @@ class RuntimePythonClientTest {
   void pythonFailureUsesHostQueryEvidenceAndNeverMessageContents() throws Exception {
     // Exercise actual Python traceback formatting without a runtime, database or model.
     var process = new ProcessBuilder("python3", "-c",
-        "exec(compile(\"def fail():\\n    raise ValueError('private-value')\\nfail()\\n\", 'program.py', 'exec'))").start();
+        "exec(compile(\"def fail():\\n    raise ValueError('private-value')\\nfail()\\n\", 'main.py', 'exec'))").start();
     String stderr = new String(process.getErrorStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
     assertEquals(1, process.waitFor());
     var runtime = mock(RuntimeCodeClient.class);
@@ -200,7 +218,7 @@ class RuntimePythonClientTest {
     var executor = new PythonExecuteServiceImpl(runtime, grants);
     var result = executor.execute("session", "# ontomato-python:2", 1, "en",
         PythonAuthority.read("user", "domain").forExecution(execution), new JSONObject(), Map.of());
-    assertTrue(result.getError().contains("program.py line 2")
+    assertTrue(result.getError().contains("main.py line 2")
         && result.getError().contains("column t.hj_dj does not exist"), result.getError());
     // The runtime's own diagnostic is never the evidence.
     assertFalse(result.getError().contains("private runtime diagnostic"), result.getError());
@@ -226,7 +244,7 @@ class RuntimePythonClientTest {
         .thenReturn(JSONObject.parseObject(
             "{\"status\":\"stopped\",\"exitCode\":0,\"errorMessage\":null,\"outputs\":[{\"name\":\"stderr\"}]}"));
     when(runtime.output(anyString(), anyString(), eq("stderr")))
-        .thenReturn("program.py:4: DeprecationWarning: datetime.utcnow() is deprecated");
+        .thenReturn("main.py:4: DeprecationWarning: datetime.utcnow() is deprecated");
     QueryGrantService grants = mock(QueryGrantService.class);
 
     var result =
@@ -254,13 +272,13 @@ class RuntimePythonClientTest {
     function.setDomainId("domain");
     function.setOperation(io.ontomato.dataengine.bean.function.Function.OPERATION_WRITE);
     function.setParameters(java.util.List.of());
-    function.setCode("# ontomato-python:2");
+    function.setFiles(java.util.List.of(new io.ontomato.dataengine.bean.function.FunctionFile("main.py", "# ontomato-python:2")));
     for (Exception failure :
         java.util.List.of(
             new SessionCancelledException("session"), new InterruptedException("cancelled"))) {
       doThrow(failure)
           .when(python)
-          .execute(anyString(), anyString(), anyInt(), anyString(), any(), any(), anyMap());
+          .executeFiles(anyString(), anyList(), anyInt(), anyString(), any(), any());
       assertSame(
           failure,
           assertThrows(
@@ -293,7 +311,7 @@ class RuntimePythonClientTest {
             new PythonExecuteServiceImpl(runtime, grants)
                 .execute(
                     "s",
-                    "print(1)",
+                    "# ontomato-python:2\nprint(1)",
                     1,
                     "en",
                     PythonAuthority.calculation("d").forExecution(id),

@@ -88,6 +88,8 @@ export type BuiltinNativeEntry = z.infer<typeof builtinNativeEntrySchema>;
 
 export const frameConversationEntrySchema = builtinNativeEntrySchema.extend({
   kind: z.literal("frame-conversation"),
+  /** The application conversation's one registered default agent. */
+  defaultAgent: defaultAgentSchema,
 });
 
 export type FrameConversationEntry = z.infer<typeof frameConversationEntrySchema>;

@@ -33,7 +33,8 @@ import org.springframework.web.server.ResponseStatusException;
 @Service
 @DependsOn("jdbcInitDb")
 public class QueryGrantService {
-  private static final int VERSION = 3;
+  // Retire credentials signed with the previous purpose and operation set.
+  private static final int VERSION = 4;
   private static final String ACTION_EXECUTION = "action-execution";
   public static final String ATTRIBUTE = QueryGrantService.class.getName();
   private final JdbcTemplate jdbc;
@@ -56,8 +57,7 @@ public class QueryGrantService {
             + " varchar(128) NOT NULL, domain_id varchar(128) NOT NULL, expires_at bigint NOT NULL,"
             + " revoked boolean NOT NULL DEFAULT false, query_error text)");
     jdbc.execute("ALTER TABLE query_runtime_grants ADD COLUMN IF NOT EXISTS context_id text");
-    jdbc.execute("ALTER TABLE query_runtime_grants ADD COLUMN IF NOT EXISTS package_input jsonb");
-    jdbc.execute("ALTER TABLE query_runtime_grants ADD COLUMN IF NOT EXISTS package_partial jsonb");
+    jdbc.execute("ALTER TABLE query_runtime_grants DROP COLUMN IF EXISTS package_input, DROP COLUMN IF EXISTS package_partial");
   }
 
   @org.springframework.beans.factory.annotation.Autowired @org.springframework.context.annotation.Lazy
@@ -338,11 +338,10 @@ public class QueryGrantService {
 
   private static boolean allowsDelegation(JSONObject parent, String childPurpose) {
     return switch (parent.getString("purpose")) {
-      case "package-read", "knowledge-governance", ACTION_EXECUTION -> false;
-      case "authoring-test" -> childPurpose.equals(parent.getString("delegatedPurpose"))
-          || "user-read".equals(parent.getString("delegatedPurpose")) && "package-read".equals(childPurpose);
-      case "retrieval-exploration", "ontology-generation", "user-read", "sandbox-write" ->
-          "user-read".equals(childPurpose) || "package-read".equals(childPurpose);
+      case "user-read", "knowledge-governance", ACTION_EXECUTION -> false;
+      case "authoring-test" -> childPurpose.equals(parent.getString("delegatedPurpose"));
+      case "retrieval-exploration", "ontology-generation", "sandbox-write" ->
+          "user-read".equals(childPurpose);
       default -> false;
     };
   }
@@ -354,8 +353,10 @@ public class QueryGrantService {
         operations.addAll(QueryGrantOperation.QUERY);
         operations.addAll(QueryGrantOperation.RETRIEVAL);
       }
-      case "user-read" -> operations.addAll(QueryGrantOperation.QUERY);
-      case "package-read" -> operations.add(QueryGrantOperation.DATA_QUERY);
+      case "user-read" -> {
+        operations.add(QueryGrantOperation.DATA_QUERY);
+        operations.add(QueryGrantOperation.DATA_DISTINCT);
+      }
       case ACTION_EXECUTION -> {
         operations.addAll(QueryGrantOperation.WRITE);
         operations.add(QueryGrantOperation.ATTACH_VECTOR_RESOURCE);
@@ -392,10 +393,6 @@ public class QueryGrantService {
     owner.requireCurrent(user, action, target(claims));
   }
 
-  static boolean readsThroughWriteProgram(JSONObject claims) {
-    return "sandbox-write".equals(claims.getString("purpose")) || isActionExecution(claims);
-  }
-
   public static ExecutionTarget target(JSONObject claims) {
     return new ExecutionTarget(claims.getString("contextId"), claims.getString("sandboxId"),
         claims.getList("classNames", String.class), claims.getLong("expiresAt"),
@@ -426,39 +423,6 @@ public class QueryGrantService {
 
   private static ResponseStatusException forbidden() {
     return new ResponseStatusException(HttpStatus.FORBIDDEN, "This grant cannot call this operation");
-  }
-
-  public String issuePackage(PythonAuthority authority, String execution, long expiresAt) {
-    var input = authority.packageInput();
-    QueryPackage.validate(input.getJSONObject("package"));
-    var binding = executionBinding(authority);
-    binding.put("packageInputSha256", OntologyQueryService.digest(input));
-    String token = issueDerived(authority, execution, expiresAt, binding);
-    String grantId = JSON.parseObject(Base64.getUrlDecoder().decode(token.split("\\.")[1])).getString("jti");
-    jdbc.update("UPDATE query_runtime_grants SET package_input=?::jsonb WHERE id=? AND run_id=? AND domain_id=? AND revoked=false",
-        JSON.toJSONString(input, com.alibaba.fastjson2.JSONWriter.Feature.WriteMapNullValue), grantId, execution, authority.domainId());
-    return token;
-  }
-
-  public JSONObject packageInput(JSONObject grant) {
-    if (grant == null || !"package-read".equals(grant.getString("purpose")))
-      throw new ResponseStatusException(HttpStatus.FORBIDDEN, "A package execution grant is required");
-    String text = jdbc.queryForObject("SELECT package_input::text FROM query_runtime_grants WHERE id=? AND run_id=? AND domain_id=? AND revoked=false AND expires_at>?",
-        String.class, grant.getString("jti"), grant.getString("runId"), grant.getString("domainId"), System.currentTimeMillis());
-    JSONObject input = JSON.parseObject(text);
-    if (input == null || !OntologyQueryService.digest(input).equals(grant.getString("packageInputSha256")))
-      throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Package execution input differs");
-    return input;
-  }
-
-  public void recordPackagePartial(JSONObject grant, JSONObject partial) {
-    jdbc.update("UPDATE query_runtime_grants SET package_partial=?::jsonb WHERE id=? AND package_partial IS NULL AND revoked=false",
-        partial.toJSONString(), grant.getString("jti"));
-  }
-
-  public JSONObject packagePartial(String domain, String execution) {
-    var values = jdbc.queryForList("SELECT package_partial::text FROM query_runtime_grants WHERE domain_id=? AND run_id=? AND package_partial IS NOT NULL LIMIT 1", String.class, domain, execution);
-    return values.isEmpty() ? null : JSON.parseObject(values.get(0));
   }
 
   public void revoke(String domainId, String runId) {

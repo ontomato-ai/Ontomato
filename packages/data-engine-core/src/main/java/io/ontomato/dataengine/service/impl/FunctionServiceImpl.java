@@ -9,14 +9,20 @@ import io.ontomato.dataengine.service.authorization.AuthorizationTypes.Verb;
 import static io.ontomato.dataengine.service.authorization.CapabilityDefinitions.access;
 import static io.ontomato.dataengine.service.authorization.CapabilityDefinitions.functionKind;
 
-import io.ontomato.dataengine.service.QueryPackage;
-
+import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONObject;
+import com.alibaba.fastjson2.JSONWriter.Feature;
 import io.ontomato.dataengine.bean.function.Function;
+import io.ontomato.dataengine.bean.function.FunctionFile;
 import io.ontomato.dataengine.dao.ActionDao;
 import io.ontomato.dataengine.dao.FunctionDao;
 import io.ontomato.dataengine.dao.MetricViewDao;
+import io.ontomato.dataengine.service.FunctionCodeExplanationService;
+import io.ontomato.dataengine.service.FunctionPackage;
+import io.ontomato.dataengine.service.FunctionDefinitionWriter;
+import io.ontomato.dataengine.service.agent.OntologyAgentStore.Owner;
 import io.ontomato.dataengine.service.scheduling.OntologyScheduleReferences;
+import java.util.Objects;
 import org.springframework.transaction.annotation.Transactional;
 import io.ontomato.dataengine.service.AdminService;
 import io.ontomato.dataengine.service.FunctionForm;
@@ -56,6 +62,9 @@ public class FunctionServiceImpl implements FunctionService {
   @Autowired private ActionDao actionDao;
 
   @Autowired private OntologyScheduleReferences scheduledTasks;
+
+  @Autowired(required = false) private FunctionCodeExplanationService explanationService;
+  @Autowired private FunctionDraftExplanation draftExplanations;
 
   @PostConstruct
 	public void initService() {
@@ -124,11 +133,12 @@ public class FunctionServiceImpl implements FunctionService {
 
   @Override
 	@Transactional(rollbackFor = Exception.class)
-    public Function save(Function function, String lang, Selection publication) throws Exception {
+    public Function save(Function function, String explanationRef, String lang, Selection publication) throws Exception {
         requireEditableOperation(function);
         var subject = definitions.current();
         var kind = functionKind(function.getOperation());
         boolean firstPublish = false;
+        Function stored = null;
         if (function.getId() == null) {
             definitions.require(subject, new Create(kind));
             function.setCreatedBy(subject.identity().userId());
@@ -138,7 +148,7 @@ public class FunctionServiceImpl implements FunctionService {
             firstPublish = read && function.isPublished();
         } else {
             functionDao.lock(function.getId());
-            Function stored = functionDao.queryById(function.getId());
+            stored = functionDao.queryById(function.getId());
             if (stored == null || !function.getDomainId().equals(stored.getDomainId()))
                 throw new OwnerRefusal("FUNCTION_NOT_FOUND", langService.get(lang, "Function.notFound"));
             if (Function.OPERATION_PRODUCT.equals(stored.getOperation()))
@@ -155,17 +165,21 @@ public class FunctionServiceImpl implements FunctionService {
             firstPublish = !stored.isPublished() && publication != null;
             function.setPublished(stored.isPublished() || firstPublish);
         }
-        Function saved = saveDefinition(function, lang);
+        Owner owner = new Owner(subject.identity().userId(), function.getDomainId());
+        Function saved = saveUserFunction(function, stored, explanationRef, owner, lang);
         if (firstPublish) firstPublication.grantUse(subject, access(saved, Verb.USE).target(), publication);
+        if (explanationService != null && draftExplanations != null) draftExplanations.schedule(saved, owner, lang);
         return saved;
     }
 
     @Override
     public Function insertDomainConfig(Function function, String lang) {
         requireEditableOperation(function);
+        FunctionForm.requireValidParametersForOperation(function, "");
         if (functionDao.queryByIds(java.util.Set.of(function.getId())).containsKey(function.getId()))
             throw new IllegalArgumentException("Function ID is already in use");
-        return saveDefinition(function, lang);
+        FunctionDefinitionWriter.prepareForPersistence(function, domainClassDefs(function.getDomainId()), lang);
+        return functionDao.save(function, lang);
     }
 
     private static void requireEditableOperation(Function function) {
@@ -173,17 +187,80 @@ public class FunctionServiceImpl implements FunctionService {
             throw new IllegalArgumentException("Function.operation: expected OPERATION_READ or OPERATION_WRITE");
     }
 
-    private Function saveDefinition(Function function, String lang) {
-        if (Function.OPERATION_READ.equals(function.getOperation())) {
-            try {
-                QueryPackage.prepareReadFunction(function,
-                    (List<Map<String, Object>>) adminService.getJSONRule(function.getDomainId()).get("classDef"));
-            } catch (IllegalArgumentException error) {
-                throw new OwnerFieldRefusal("FUNCTION_QUERY_PACKAGE_INVALID", "/queryPackage", "invalid_object", error.getMessage());
+    @SuppressWarnings("unchecked")
+    private Function saveUserFunction(Function function, Function stored, String explanationRef, Owner owner, String lang) throws Exception {
+        FunctionForm.requireValidParametersForOperation(function, "");
+        JSONObject requestedLabels = function.getReturnDef() == null ? null : function.getReturnDef().getColumnLabels();
+        // Normal saves never trust explanation or lineage fields submitted in the request body.
+        FunctionDefinitionWriter.clearExplanation(function);
+        List<FunctionFile> files;
+        try {
+            files = FunctionPackage.accept(function.getFiles(), function.getParameters(), lang);
+        } catch (IllegalArgumentException error) {
+            throw new OwnerFieldRefusal("FUNCTION_FILES_INVALID", "/files", "invalid_object", error.getMessage());
+        }
+        function.setFiles(files);
+        String newHash = FunctionPackage.hash(files);
+        boolean read = Function.OPERATION_READ.equals(function.getOperation());
+
+        if (stored != null && Objects.equals(stored.getCodeHash(), newHash) && FunctionCodeExplanationValidator.ready(stored)) {
+            function.setCodeSegments(stored.getCodeSegments());
+            function.setBusinessMeaning(stored.getBusinessMeaning());
+            function.setCodeHash(stored.getCodeHash());
+            function.setExplanationVersion(stored.getExplanationVersion());
+            if (read) {
+                JSONObject graph = JSON.parseObject(JSON.toJSONString(
+                        stored.getReturnDef().getSourceAnalysis(), Feature.WriteMapNullValue));
+                if (requestedLabels != null && !requestedLabels.isEmpty()) {
+                    try {
+                        FunctionPackage.applyLabels(graph, requestedLabels);
+                    } catch (IllegalArgumentException error) {
+                        throw new OwnerFieldRefusal("FUNCTION_COLUMN_LABELS_INVALID", "/returnDef/columnLabels", "invalid_object", error.getMessage());
+                    }
+                }
+                FunctionDefinitionWriter.applyReadSourceAnalysis(function, graph);
             }
+        } else if (read && FunctionPackage.isPureDsl(files, function.getParameters())) {
+            List<Map<String, Object>> classDefs = domainClassDefs(function.getDomainId());
+            try {
+                var det = FunctionPackage.buildPureDslExplanation(files, requestedLabels, classDefs, lang);
+                function.setCodeSegments(det.codeSegments());
+                function.setBusinessMeaning(det.businessMeaning());
+                function.setCodeHash(det.codeHash());
+                function.setExplanationVersion(det.explanationVersion());
+                FunctionDefinitionWriter.applyReadSourceAnalysis(function, det.sourceAnalysis());
+            } catch (IllegalArgumentException error) {
+                throw new OwnerFieldRefusal("FUNCTION_FILES_INVALID", "/files", "invalid_object", error.getMessage());
+            }
+        } else if (explanationRef != null && !explanationRef.isBlank()) {
+            if (explanationService == null) {
+                throw new IllegalStateException("FunctionCodeExplanationService is not configured");
+            }
+            var explained = explanationService.loadVerifiedExplanation(
+                    explanationRef, function.getOperation(), files, requestedLabels, owner);
+            function.setCodeSegments(explained.codeSegments());
+            function.setBusinessMeaning(explained.businessMeaning());
+            function.setCodeHash(explained.codeHash());
+            function.setExplanationVersion(explained.explanationVersion());
+            if (read) {
+                FunctionDefinitionWriter.applyReadSourceAnalysis(function, explained.sourceAnalysis());
+            }
+        } else if (function.isPublished()) {
+            String message = langService.get(lang, "Function.publishedNeedsExplanation");
+            if (message == null || message.isBlank() || "Function.publishedNeedsExplanation".equals(message)) {
+                message = "Published functions require a verified code explanation before saving.";
+            }
+            throw new OwnerRefusal("FUNCTION_EXPLANATION_REQUIRED", message);
         }
         return functionDao.save(function, lang);
     }
+
+    @SuppressWarnings("unchecked")
+    private List<Map<String, Object>> domainClassDefs(String domainId) {
+        Map<String, Object> rule = adminService == null ? null : adminService.getJSONRule(domainId);
+        return rule == null ? List.of() : (List<Map<String, Object>>) rule.get("classDef");
+    }
+
 
 	private void isReferenced(String functionId, String lang) throws Exception {
 		String reason = referenceReason(functionId, lang);
@@ -303,9 +380,6 @@ public class FunctionServiceImpl implements FunctionService {
         throw new OwnerRefusal("FUNCTION_NOT_FOUND", langService.get(lang, "Function.notFound"));
       if (!Function.OPERATION_PRODUCT.equals(function.getOperation()))
           definitions.requireRead(subject, access(function, Verb.USE));
-      if (Function.OPERATION_READ.equals(function.getOperation()) && function.getQueryPackage() == null)
-          throw new OwnerFieldRefusal("FUNCTION_QUERY_PACKAGE_INVALID", "/queryPackage", "required",
-              "Stored read Function requires a query package");
       existing = true;
     } else if ("draft".equals(kind)) {
       var values = request.getJSONObject("values");

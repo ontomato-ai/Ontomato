@@ -22,6 +22,10 @@ public class OntologyAgentModelSettings {
 
   @PostConstruct
   public void initialize() {
+    ensureSchema(jdbc);
+  }
+
+  public static void ensureSchema(JdbcTemplate jdbc) {
     jdbc.execute("CREATE TABLE IF NOT EXISTS ontology_agent_settings (domain_id text NOT NULL, agent_id uuid NOT NULL, model_selection jsonb NOT NULL, PRIMARY KEY(domain_id,agent_id))");
     jdbc.execute("ALTER TABLE ontology_agent_settings ADD COLUMN IF NOT EXISTS model_reference_migrated boolean NOT NULL DEFAULT false");
     jdbc.execute("ALTER TABLE ontology_agent_settings ALTER COLUMN model_reference_migrated SET DEFAULT true");
@@ -29,13 +33,19 @@ public class OntologyAgentModelSettings {
 
   public record Agent(String id, String kind, String name) {}
 
-  public List<Agent> catalog() {
+  public static List<Agent> availableAgents() {
     var agents = new ArrayList<Agent>();
     agents.add(new Agent(OntologyAgentStore.RETRIEVER, "retrieval", "Data retrieval"));
     agents.add(new Agent(ActionCreationService.AGENT, "actionCreation", "Action creation conversation"));
-    for (String kind : OntologyGenerationService.KINDS.stream().sorted().toList())
+    var modelTasks = new java.util.TreeSet<>(OntologyGenerationService.KINDS);
+    modelTasks.add("explain");
+    for (String kind : modelTasks)
       agents.add(new Agent(OntologyGenerationService.agentId(kind), kind, "Generate " + kind));
     return agents;
+  }
+
+  public List<Agent> catalog() {
+    return availableAgents();
   }
 
   private Agent agent(String id) {
@@ -77,13 +87,14 @@ public class OntologyAgentModelSettings {
     Object level = fields.get("reasoningLevel");
     if (fields.containsKey("reasoningLevel") && !(level instanceof String))
       throw AgentHttpException.invalid("reasoningLevel must be a string");
-    boolean needsLevels = level != null && !"default".equals(level);
-    if (model != null || needsLevels) {
+    if (model != null || level != null) {
       var checked = runtime.checkChatModelSelection(domain, model, (String) level);
       if (!checked.modelAllowed())
         throw AgentHttpException.invalid("The selected model does not exist in this domain");
       if (!checked.reasoningAllowed())
-        throw AgentHttpException.invalid("The selected model does not support this reasoning level");
+        throw AgentHttpException.invalid(model == null
+            ? "Following the domain default takes its reasoning level too; choose a model to set a level"
+            : "The selected model does not support this reasoning level");
     }
     selection.put("modelId", model);
     jdbc.update("INSERT INTO ontology_agent_settings(domain_id,agent_id,model_selection) VALUES(?,?::uuid,?::jsonb) ON CONFLICT(domain_id,agent_id) DO UPDATE SET model_selection=EXCLUDED.model_selection,model_reference_migrated=true",

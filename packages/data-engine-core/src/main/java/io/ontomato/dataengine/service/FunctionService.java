@@ -13,10 +13,14 @@ import io.ontomato.dataengine.service.authorization.AuthorizationService.Subject
 public interface FunctionService {
 
 	default Function save(Function function, String lang) throws Exception {
-        return save(function, lang, null);
+        return save(function, null, lang, null);
     }
 
-    Function save(Function function, String lang, Selection publication) throws Exception;
+    default Function save(Function function, String lang, Selection publication) throws Exception {
+        return save(function, null, lang, publication);
+    }
+
+    Function save(Function function, String explanationRef, String lang, Selection publication) throws Exception;
 
     /** Insert a domain package definition inside the caller's authorized replacement transaction. */
     Function insertDomainConfig(Function function, String lang);

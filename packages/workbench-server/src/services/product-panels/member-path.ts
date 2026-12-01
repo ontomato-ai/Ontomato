@@ -3,9 +3,10 @@ import {
   type PanelMember, type PanelMemberPath, type PanelMemberTarget, type PanelPlacement,
 } from "@ontomato/contracts/panel-manifest";
 import {
+  PLATFORM_CONVERSATION_PANEL_ID,
   productPanelSchema,
   productProjectionSchema,
-  isApplicationPanelUse, isNativeApplicationEntry,
+  isApplicationPanelUse, isFrameConversationEntry, isNativeApplicationEntry,
   type ApplicationEntryResolution, type ApplicationPanelUse, type PanelUseRef, type ProductPanel,
 } from "@ontomato/contracts/product-panels";
 import { isDomainComponentId } from "@ontomato/contracts/product-record-id";
@@ -121,6 +122,7 @@ export function registeredPanelRootId(source: RegisteredSource,
   { use, framePanelId }: Pick<ApplicationEntryResolution, "use" | "framePanelId">,
 ) {
   if (isNativeApplicationEntry(use)) return undefined;
+  if (isFrameConversationEntry(use)) return source.kind === "frame" ? undefined : PLATFORM_CONVERSATION_PANEL_ID;
   return source.kind === "frame" ? framePanelId : isApplicationPanelUse(use) ? use.panelId : undefined;
 }
 

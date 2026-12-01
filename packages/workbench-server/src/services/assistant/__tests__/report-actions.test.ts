@@ -17,7 +17,7 @@ vi.mock("../../dashboard/reference-planning", () => ({ planReferenceDashboard: m
 vi.mock("../../dashboard/validation", () => ({ validatePersonalDashboardMetrics: mocks.validate }));
 vi.mock("../../dashboard/store", () => ({ createDashboard: mocks.create }));
 
-import { createDashboardFromReport, downloadAssistantReport } from "../report-actions";
+import { createDashboardFromReport, createDashboardFromResults, downloadAssistantReport } from "../report-actions";
 
 const owner = { userId: "reader", domainId: "tenant" };
 const report = { id: "report", path: "outputs/reports/sales/report.md", runId: "original-run" };
@@ -100,4 +100,31 @@ it("does not save a blank or incomplete board when report evidence is unavailabl
   await expect(createDashboardFromReport("session", report.id, "Sales", owner, {}))
     .rejects.toMatchObject({ status: 404 });
   expect(mocks.create).not.toHaveBeenCalled();
+});
+
+it("saves a dataset-only reply as a dashboard owned by the reader and verifies all cards first", async () => {
+  const dataset = { id: "dataset", path: "outputs/result.dataset.json", runId: "run" };
+  mocks.artifact.mockResolvedValue(dataset);
+  mocks.datasets.mockResolvedValue({ datasets: [{ datasetKey: "dataset" }] });
+  const groups = [{ id: "g", title: "Results", charts: [], metrics: [{ id: "card" }] }];
+  mocks.plan.mockResolvedValue({ groups });
+  await expect(createDashboardFromResults("session", [dataset.id, dataset.id], "Results", owner, {}))
+    .resolves.toEqual({ id: "saved-board", name: "Results" });
+  expect(mocks.datasets).toHaveBeenCalledWith("session", [dataset.id], owner);
+  expect(mocks.create).toHaveBeenCalledWith({ ownerId: owner.userId, domainId: owner.domainId,
+    source: { sessionId: "session", artifactId: dataset.id }, name: "Results", groups });
+  mocks.create.mockClear();
+  mocks.validate.mockRejectedValueOnce(new Error("metric denied"));
+  await expect(createDashboardFromResults("session", [dataset.id], "Results", owner, {})).rejects.toThrow("metric denied");
+  expect(mocks.create).not.toHaveBeenCalled();
+});
+
+it("accepts session-owned references produced by different delegated runs", async () => {
+  mocks.datasets.mockResolvedValue({ datasets: [{ datasetKey: "a" }, { datasetKey: "b" }] });
+  mocks.plan.mockResolvedValue({ groups: [{ id: "g", title: "Results", metrics: [], charts: [] }] });
+  mocks.artifact.mockResolvedValueOnce({ id: "a", path: "outputs/a.dataset.json", runId: "one" })
+    .mockResolvedValueOnce({ id: "b", path: "outputs/b.dataset.json", runId: "two" });
+  await expect(createDashboardFromResults("session", ["a", "b"], "Results", owner, {}))
+    .resolves.toEqual({ id: "saved-board", name: "Results" });
+  expect(mocks.datasets).toHaveBeenCalledWith("session", ["a", "b"], owner);
 });

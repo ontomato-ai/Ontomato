@@ -7,7 +7,7 @@
 ## 页面上有什么
 
 - `appFilter.counts`：按目标类型分组的数量（`platform:Trigger.counts`，`by: "targetKind"`：全部、应用、动作、流程）。
-- `tasks.rows`：可读的任务触发卡片列表（`platform:Trigger.catalogue`）。每行 `fields` 包含 `targetKind`（`application` / `action` / `workflow`）、`targetId`、`targetName`、`status`（`PENDING_REVIEW` / `PUBLISHED` / `UNUSED`）、`definitionStatus`、`version`（发布版本）、`reviewedBy`（审阅人）、`executorId`（到点执行人）、`coauthorIds`（共同作者）、`settings`、`state`、`stateLabel`、`pauseReason`、`pauseCode`、`nextRun`、`lastRun`、`frequency`、`timeZone`、`notifyEmail`、`lastRunAt`、`lastRunSummary` 与 `latestResultPath`。有最近结果时，`latestResultLink` 是 `{ kind: "json", value: <resultLink> }` 形式的结构化结果链接；`resultLink.object` 存在时为 `{ className, primaryKey }` 对象引用。
+- `tasks.rows`：可读的任务触发卡片列表（`platform:Trigger.catalogue`）。每行 `fields` 包含 `targetKind`（`application` / `action` / `workflow`）、`targetId`、`targetName`、`status`（`PENDING_REVIEW` / `PUBLISHED` / `UNUSED`）、`definitionStatus`、`version`（发布版本）、`reviewedBy`（审阅人）、`executorId`（到点执行人原始 ID）、`executorName`（到点执行人展示名）、`coauthorIds`（共同作者）、`settings`、`state`、`stateLabel`、`pauseReason`、`pauseCode`、`nextRun`、`lastRun`、`frequency`、`timeZone`、`notifyEmail`、`lastRunAt`、`lastRunSummary` 与 `latestResultPath`。有最近结果时，`latestResultLink` 是 `{ kind: "json", value: <resultLink> }` 形式的结构化结果链接；`resultLink.object` 存在时为 `{ className, primaryKey }` 对象引用。
 - 状态 `app`：按目标类型（`application` / `action` / `workflow`）或应用 ID 筛选，空为全部。
 - 状态 `status`：按定义状态（`PENDING_REVIEW` / `PUBLISHED` / `UNUSED`）筛选，空为全部。
 - 状态 `search`：按标题、目标名称、配置摘要或频率搜索。

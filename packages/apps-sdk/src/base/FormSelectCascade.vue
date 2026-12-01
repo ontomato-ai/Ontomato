@@ -307,7 +307,7 @@ function close() {
   flex: none;
   width: max-content;
   min-width: 200px;
-  max-width: 320px;
+  max-width: 400px;
   max-height: 320px;
   overflow-y: auto;
 }

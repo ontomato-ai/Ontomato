@@ -3,7 +3,6 @@ package io.ontomato.dataengine.dao;
 import static io.ontomato.dataengine.service.OntologyNeighborFacts.ID_PADDING;
 
 import io.ontomato.dataengine.service.MetricViewBindings;
-import io.ontomato.dataengine.service.QueryPackage;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 
@@ -12,6 +11,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 
@@ -24,10 +24,12 @@ import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
 import com.alibaba.fastjson2.JSONWriter.Feature;
+import io.ontomato.dataengine.bean.action.BusinessMeaning;
 import io.ontomato.dataengine.bean.function.Function;
+import io.ontomato.dataengine.bean.function.FunctionFile;
 import io.ontomato.dataengine.bean.function.Parameter;
 import io.ontomato.dataengine.bean.function.ReturnDef;
-import io.ontomato.dataengine.service.PythonProgramProtocol;
+import io.ontomato.dataengine.service.FunctionPackage;
 
 import jakarta.annotation.PostConstruct;
 import lombok.extern.slf4j.Slf4j;
@@ -39,9 +41,25 @@ public class FunctionDao {
 	@Autowired
 	private JdbcTemplate jdbcTemplate;
 
+	public FunctionDao() {}
+
+	public FunctionDao(JdbcTemplate jdbcTemplate) {
+		this.jdbcTemplate = Objects.requireNonNull(jdbcTemplate, "jdbcTemplate is required");
+	}
+
+	/** Standalone offline handle over a raw JdbcTemplate (no Spring runtime or background threads). */
+	public static FunctionDao fromJdbc(JdbcTemplate jdbcTemplate) {
+		return new FunctionDao(jdbcTemplate);
+	}
+
+	/** Idempotently ensure the unified function table and columns exist without starting Spring services. */
+	public static void ensureSchema(JdbcTemplate jdbcTemplate) {
+		fromJdbc(jdbcTemplate).initIndex();
+	}
+
 	private static final String TABLE_NAME = "function";
 
-	private static final String COLUMNS = "id, name, origin, description, operation, parameters, return_def, code, logic, class_names, create_timestamp, modify_timestamp, domain_id, query_package, source_artifact, created_by, published";
+	private static final String COLUMNS = "id, name, origin, description, operation, parameters, return_def, files, code_segments, business_meaning, code_hash, explanation_version, logic, class_names, create_timestamp, modify_timestamp, domain_id, source_artifact, created_by, published";
 
 	@PostConstruct
 	public void initIndex() {
@@ -53,14 +71,22 @@ public class FunctionDao {
 				+ "operation VARCHAR(64), "
 				+ "parameters TEXT, "
 				+ "return_def TEXT, "
-				+ "code TEXT, "
+				+ "files TEXT, "
+				+ "code_segments TEXT, "
+				+ "business_meaning TEXT, "
+				+ "code_hash VARCHAR(64), "
+				+ "explanation_version INTEGER, "
 				+ "logic TEXT, "
 				+ "class_names TEXT, "
 				+ "create_timestamp BIGINT, "
 				+ "modify_timestamp BIGINT, "
 				+ "domain_id VARCHAR(64)"
 				+ ")");
-		jdbcTemplate.execute("ALTER TABLE " + TABLE_NAME + " ADD COLUMN IF NOT EXISTS query_package TEXT");
+		jdbcTemplate.execute("ALTER TABLE " + TABLE_NAME + " ADD COLUMN IF NOT EXISTS files TEXT");
+		jdbcTemplate.execute("ALTER TABLE " + TABLE_NAME + " ADD COLUMN IF NOT EXISTS code_segments TEXT");
+		jdbcTemplate.execute("ALTER TABLE " + TABLE_NAME + " ADD COLUMN IF NOT EXISTS business_meaning TEXT");
+		jdbcTemplate.execute("ALTER TABLE " + TABLE_NAME + " ADD COLUMN IF NOT EXISTS code_hash VARCHAR(64)");
+		jdbcTemplate.execute("ALTER TABLE " + TABLE_NAME + " ADD COLUMN IF NOT EXISTS explanation_version INTEGER");
 		jdbcTemplate.execute("ALTER TABLE " + TABLE_NAME + " ADD COLUMN IF NOT EXISTS source_artifact JSONB");
 		jdbcTemplate.execute("ALTER TABLE " + TABLE_NAME + " ADD COLUMN IF NOT EXISTS created_by VARCHAR(64)");
 		jdbcTemplate.execute("ALTER TABLE " + TABLE_NAME + " ADD COLUMN IF NOT EXISTS published BOOLEAN NOT NULL DEFAULT TRUE");
@@ -71,8 +97,7 @@ public class FunctionDao {
     public static void requireSupported(Function function, String lang) {
         if (!Function.OPERATION_READ.equals(function.getOperation()) && !Function.OPERATION_WRITE.equals(function.getOperation()))
             throw new IllegalArgumentException("Function.operation: expected OPERATION_READ or OPERATION_WRITE");
-        if (Function.OPERATION_READ.equals(function.getOperation()) && function.getQueryPackage() != null)
-            QueryPackage.validate(function.getQueryPackage());
+        function.setFiles(FunctionPackage.accept(function.getFiles(), function.getParameters(), lang));
         if (function.getParameters() != null) {
             for (var parameter : function.getParameters())
                 if (parameter.getType() == null || !Parameter.TYPES.contains(parameter.getType()))
@@ -81,8 +106,6 @@ public class FunctionDao {
             if (Function.OPERATION_READ.equals(function.getOperation())) MetricViewBindings.validateDeclaredValues(function, values);
             else MetricViewBindings.validateValues(function, values);
         }
-        if (!(Function.OPERATION_READ.equals(function.getOperation()) && function.getQueryPackage() != null))
-            PythonProgramProtocol.requireSupported(function.getCode(), lang);
     }
 
     public Function save(Function function, String lang) {
@@ -98,27 +121,89 @@ public class FunctionDao {
 
 		String classNamesStr = buildClassNamesStr(function);
 
-		jdbcTemplate.update(
-				"INSERT INTO " + TABLE_NAME + " (" + COLUMNS + ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?) "
+		int updated = jdbcTemplate.update(
+				"INSERT INTO " + TABLE_NAME + " (" + COLUMNS + ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?) "
 						+ "ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, origin = EXCLUDED.origin, "
 						+ "description = EXCLUDED.description, operation = EXCLUDED.operation, "
 						+ "parameters = EXCLUDED.parameters, return_def = EXCLUDED.return_def, "
-						+ "code = EXCLUDED.code, logic = EXCLUDED.logic, class_names = EXCLUDED.class_names, "
+						+ "files = EXCLUDED.files, code_segments = EXCLUDED.code_segments, "
+						+ "business_meaning = EXCLUDED.business_meaning, code_hash = EXCLUDED.code_hash, "
+						+ "explanation_version = EXCLUDED.explanation_version, "
+						+ "logic = EXCLUDED.logic, class_names = EXCLUDED.class_names, "
 						+ "create_timestamp = EXCLUDED.create_timestamp, modify_timestamp = EXCLUDED.modify_timestamp, "
-				+ "domain_id = EXCLUDED.domain_id, query_package = EXCLUDED.query_package, source_artifact = EXCLUDED.source_artifact, published = EXCLUDED.published",
+						+ "domain_id = EXCLUDED.domain_id, source_artifact = EXCLUDED.source_artifact, published = EXCLUDED.published "
+						+ "WHERE function.domain_id IS NOT DISTINCT FROM EXCLUDED.domain_id",
 				function.getId(), function.getName(), function.getOrigin(), function.getDescription(),
 				function.getOperation(),
-				function.getQueryPackage() == null ? JSON.toJSONString(function.getParameters(), Feature.WriteMapNullValue) : null,
+				JSON.toJSONString(function.getParameters(), Feature.WriteMapNullValue),
 				JSON.toJSONString(function.getReturnDef(), Feature.WriteMapNullValue),
-				function.getCode(), function.getLogic(), classNamesStr,
+				function.getFiles() == null ? null : JSON.toJSONString(function.getFiles(), Feature.WriteMapNullValue),
+				function.getCodeSegments() == null ? null : JSON.toJSONString(function.getCodeSegments(), Feature.WriteMapNullValue),
+				function.getBusinessMeaning() == null ? null : JSON.toJSONString(function.getBusinessMeaning(), Feature.WriteMapNullValue),
+				function.getCodeHash(),
+				function.getExplanationVersion(),
+				function.getLogic(), classNamesStr,
 				function.getCreateTimestamp(), function.getModifyTimestamp(), function.getDomainId(),
-                JSON.toJSONString(function.getQueryPackage(), Feature.WriteMapNullValue),JSON.toJSONString(function.getSourceArtifact()), function.getCreatedBy(), function.isPublished());
+                JSON.toJSONString(function.getSourceArtifact()), function.getCreatedBy(), function.isPublished());
+		if (updated == 0)
+			throw new IllegalArgumentException("Function ID '" + function.getId() + "' belongs to another domain");
 		return function;
 	}
 
+	public int updateExplanation(
+			String id,
+			String domainId,
+			JSONArray codeSegments,
+			BusinessMeaning businessMeaning,
+			ReturnDef returnDef,
+			String codeHash,
+			Integer explanationVersion) {
+		return updateExplanation(
+				id, domainId, codeSegments, businessMeaning, returnDef, null, codeHash, explanationVersion);
+	}
+
+	public int updateExplanation(
+			String id,
+			String domainId,
+			JSONArray codeSegments,
+			BusinessMeaning businessMeaning,
+			ReturnDef returnDef,
+			String classNames,
+			String codeHash,
+			Integer explanationVersion) {
+		return jdbcTemplate.update(
+				"UPDATE " + TABLE_NAME
+						+ " SET code_segments = ?, business_meaning = ?, return_def = COALESCE(?, return_def), "
+						+ "class_names = COALESCE(?, class_names), "
+						+ "code_hash = ?, explanation_version = ?, modify_timestamp = ? "
+						+ "WHERE id = ? AND domain_id = ?",
+				codeSegments == null ? null : JSON.toJSONString(codeSegments, Feature.WriteMapNullValue),
+				businessMeaning == null ? null : JSON.toJSONString(businessMeaning, Feature.WriteMapNullValue),
+				returnDef == null ? null : JSON.toJSONString(returnDef, Feature.WriteMapNullValue),
+				classNames,
+				codeHash,
+				explanationVersion,
+				System.currentTimeMillis(),
+				id,
+				domainId);
+	}
+
+	public List<Function> queryExecutableByDomain(String domainId) {
+		return jdbcTemplate.query(
+				"SELECT " + COLUMNS + " FROM " + TABLE_NAME
+						+ " WHERE domain_id = ? AND operation IN (?, ?) ORDER BY modify_timestamp DESC",
+				(rs, rowNum) -> mapRow(rs),
+				domainId,
+				Function.OPERATION_READ,
+				Function.OPERATION_WRITE);
+	}
+
 	private String buildClassNamesStr(Function function) {
+		return buildClassNamesStr(function.getParameters(), function.getReturnDef());
+	}
+
+	public static String buildClassNamesStr(List<Parameter> parameters, ReturnDef returnDef) {
 		Set<String> classNames = new HashSet<String>();
-		List<Parameter> parameters = function.getParameters();
 		if (parameters != null) {
 			for (Parameter parameter : parameters) {
 				if (parameter.getClassNames() != null && parameter.getClassNames().size() > 0) {
@@ -126,7 +211,6 @@ public class FunctionDao {
 				}
 			}
 		}
-		ReturnDef returnDef = function.getReturnDef();
 		if (returnDef != null && returnDef.getClassNames() != null) {
 			classNames.addAll(returnDef.getClassNames());
 		}
@@ -226,7 +310,6 @@ public class FunctionDao {
 	}
 
 	public List<ObjectTypeReferences> objectTypeReferences(String domainId, String centerId, boolean outgoing) {
-		// Match the parameters exposed by Function.getParameters(), including query-package manifests.
 		var sql = """
 				SELECT id, name, operation, domain_id, created_by, published, refs.class_ids
 				FROM function
@@ -234,9 +317,7 @@ public class FunctionDao {
 					SELECT ARRAY(
 						SELECT btrim(ref, ?) FROM jsonb_array_elements_text(jsonb_path_query_array(
 							jsonb_build_array(return_def::jsonb) ||
-								CASE WHEN query_package IS NULL OR query_package::jsonb = 'null'::jsonb
-									THEN COALESCE(NULLIF(parameters::jsonb, 'null'::jsonb), '[]'::jsonb)
-									ELSE query_package::jsonb #> '{manifest,parameterDefs}' END,
+								COALESCE(NULLIF(parameters::jsonb, 'null'::jsonb), '[]'::jsonb),
 							'$[*].classNames[*] ? (@.type() == "string")'
 						)) AS names(ref)
 					) AS class_ids
@@ -276,8 +357,14 @@ public class FunctionDao {
 		function.setParameters(parameters == null ? null : JSONArray.parseArray(parameters, Parameter.class));
 		String returnDef = rs.getString("return_def");
 		function.setReturnDef(returnDef == null ? null : JSONObject.parseObject(returnDef, ReturnDef.class));
-		function.setCode(rs.getString("code"));
-        function.setQueryPackage(JSON.parseObject(rs.getString("query_package")));
+		String files = rs.getString("files");
+		function.setFiles(files == null ? null : JSONArray.parseArray(files, FunctionFile.class));
+		String codeSegments = rs.getString("code_segments");
+		function.setCodeSegments(codeSegments == null ? null : JSONArray.parseArray(codeSegments));
+		String businessMeaning = rs.getString("business_meaning");
+		function.setBusinessMeaning(businessMeaning == null ? null : JSONObject.parseObject(businessMeaning, BusinessMeaning.class));
+		function.setCodeHash(rs.getString("code_hash"));
+		function.setExplanationVersion(rs.getObject("explanation_version") == null ? null : rs.getInt("explanation_version"));
         function.setSourceArtifact(JSON.parseObject(rs.getString("source_artifact")));
 		function.setLogic(rs.getString("logic"));
 		function.setCreateTimestamp(rs.getObject("create_timestamp") == null ? null : rs.getLong("create_timestamp"));

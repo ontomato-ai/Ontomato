@@ -11,6 +11,7 @@ import io.ontomato.dataengine.core.bean.User;
 import io.ontomato.dataengine.bean.function.Parameter;
 import io.ontomato.dataengine.service.ActionService;
 import io.ontomato.dataengine.service.ExecutionTarget;
+import io.ontomato.dataengine.service.FunctionPackage;
 import io.ontomato.dataengine.service.PythonProgramProtocol;
 import io.ontomato.dataengine.service.WorkflowService;
 import io.ontomato.dataengine.service.authorization.ActionAuthorization;
@@ -67,7 +68,10 @@ class TriggerCapabilities {
       throw missing();
     var function = action.getFunction();
     if (function == null || !domain.equals(function.getDomainId())) throw missing();
-    String unavailable = PythonProgramProtocol.unavailableReason(function.getCode(), locale);
+    if (Parameter.hasFileParameter(function.getParameters()))
+      throw new ScheduleException(422, "TARGET_UNAVAILABLE",
+          "Actions with file upload parameters cannot be run by triggers");
+    String unavailable = PythonProgramProtocol.unavailableReason(FunctionPackage.entryContent(function.getFiles()), locale);
     if (unavailable != null) throw new ScheduleException(422, "TARGET_UNAVAILABLE", unavailable);
     for (var name : definition.activationConfig().path("runStartParameters")) {
       if (function.getParameters().stream().noneMatch(parameter ->
@@ -110,6 +114,7 @@ class TriggerCapabilities {
   JsonNode targets(SubjectContext subject) {
     String domain = subject.identity().domainId();
     return object("actions", actions.queryList(Action.STATUS_PUBLISHED, null, null, domain).stream()
+        .filter(action -> action.getFunction() == null || !Parameter.hasFileParameter(action.getFunction().getParameters()))
         .filter(action -> actionAccess.standalone(subject, action, ExecutionTarget.LIVE).admitted())
         .map(action -> object("id", action.getId(), "name", action.getName(), "description", action.getDescription())).toList(),
         "workflows", workflows.queryList(Workflow.STATUS_ACTIVE, domain).stream()

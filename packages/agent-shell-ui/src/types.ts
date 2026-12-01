@@ -68,6 +68,13 @@ export interface ConversationArtifacts {
   readArtifact(artifact: RuntimeArtifact): Promise<Blob>;
 }
 
+/** Scope of the host-provided business actions shown with an artifact. */
+export interface ArtifactActionsSlotScope {
+  artifact: RuntimeArtifact;
+  title: string;
+  caption?: string;
+}
+
 /** Props of every artifact renderer; the same renderer serves inline and panel views. */
 export interface ArtifactRendererProps {
   artifact: RuntimeArtifact;
@@ -195,6 +202,8 @@ export interface ShellFeatureDeclaration {
    * The page's own skill context: an agent is a candidate for this page's composer when its effective skills carry it.
    */
   pageSkill?: PageSkillContext;
+  /** Optional section label under which the application's column groups this entry. */
+  group?: string;
 }
 
 /**

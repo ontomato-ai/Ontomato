@@ -36,7 +36,6 @@ export function testHost(api: Partial<PlatformApi>, overrides: Partial<PlatformP
     navigation: computed(() => ({ groups: [platformGroups.platform], pages: ossPlatformPages })),
     account: null,
     links: [],
-    navigationHidden: computed(() => false),
     systemConfig: ossSystemConfig,
     separators: { detail: ": " },
     ...overrides,

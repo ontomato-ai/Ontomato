@@ -25,6 +25,7 @@ import {
   useOperationRunner,
   type OperationOutcome,
   agentOperationSecretRefusal,
+  agentOperationUploadRefusal,
 } from "./operation-dispatch";
 import { hasAgentOperationSecretInput } from "./operation-input-schema";
 import OperationButton from "./OperationButton.vue";
@@ -229,6 +230,7 @@ const {
   slot: () => slot,
   member: () => member.value,
   t,
+  locale: () => locale.value,
   isEntryAvailable: (operationName) => {
     const item = moreOperations.value.find((entry) => entry.name === operationName);
     if (!item) {
@@ -387,6 +389,7 @@ watch(
               message: item.descriptor.unavailable?.reason ?? `Operation '${operationName}' is currently disabled.`,
             };
           }
+          if (agentContext && item.descriptor.uploads?.length) return agentOperationUploadRefusal;
           if (agentContext && hasAgentOperationSecretInput(item.descriptor, input)) return agentOperationSecretRefusal;
           const inputFields = resolveOperationInputFields(panel, slot, operationName, item.descriptor);
           const filteredInput = filterAllowedOperationInput(input, inputFields);

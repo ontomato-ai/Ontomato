@@ -2,6 +2,7 @@ package io.ontomato.dataengine.migration;
 
 import com.alibaba.fastjson2.JSON;
 import io.ontomato.dataengine.dao.BusinessConfigConnectionUpgrade;
+import io.ontomato.dataengine.service.agent.OfflineOntologyAgentModelUpgrade;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -9,6 +10,8 @@ import java.nio.file.StandardOpenOption;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.boot.context.config.ConfigDataEnvironmentPostProcessor;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.scheduling.config.TaskManagementConfigUtils;
@@ -37,28 +40,47 @@ public final class OfflineDataEngineMigration {
     if (args.length < 2) {
       throw new IllegalArgumentException(
           "Usage: OfflineDataEngineMigration <application-class> "
-              + "(<migration-id>=<bean-name>... | connections <check|apply> <report.json>)");
+              + "(<migration-id>=<bean-name>... | connections <check|apply> <report.json>"
+              + " | functions <input.jsonl> <report.jsonl>"
+              + " | ontology-agent-models <input.json> <report.json>)");
     }
-    Class<?> application = Class.forName(args[0]);
-    try (var context = new AnnotationConfigApplicationContext()) {
-      ConfigDataEnvironmentPostProcessor.applyTo(context.getEnvironment());
-      context.register(application);
-      context.addBeanFactoryPostProcessor(factory -> {
-        // Offline assembly needs selected beans and their dependencies, irrespective of how
-        // eagerly each definition is configured for a normal server start.
-        for (String name : factory.getBeanDefinitionNames()) {
-          factory.getBeanDefinition(name).setLazyInit(true);
-        }
-        context.removeBeanDefinition(TaskManagementConfigUtils.SCHEDULED_ANNOTATION_PROCESSOR_BEAN_NAME);
-      });
+    try (var context = offlineContext(args[0])) {
       context.refresh();
       if (args[1].equals("connections")) {
         runConnections(context, args);
+      } else if (args[1].equals("functions")) {
+        if (args.length != 4) {
+          throw new IllegalArgumentException("Expected functions <input.jsonl> <report.jsonl>");
+        }
+        new OfflineFunctionUpgrade(context.getBean(JdbcTemplate.class),
+            context.getBean(TransactionTemplate.class)).run(Path.of(args[2]), Path.of(args[3]));
+      } else if (args[1].equals("ontology-agent-models")) {
+        if (args.length != 4) {
+          throw new IllegalArgumentException("Expected ontology-agent-models <input.json> <report.json>");
+        }
+        new OfflineOntologyAgentModelUpgrade(context.getBean(JdbcTemplate.class),
+            context.getBean(TransactionTemplate.class)).run(Path.of(args[2]), Path.of(args[3]));
       } else {
         runMigrations(context, args);
       }
       return Arrays.stream(context.getBeanFactory().getSingletonNames()).sorted().toList();
     }
+  }
+
+  /** The caller refreshes and closes this context around exactly the offline beans it needs. */
+  public static AnnotationConfigApplicationContext offlineContext(String applicationClass)
+      throws ClassNotFoundException {
+    Class<?> application = Class.forName(applicationClass);
+    var context = new AnnotationConfigApplicationContext();
+    ConfigDataEnvironmentPostProcessor.applyTo(context.getEnvironment());
+    context.register(application);
+    context.addBeanFactoryPostProcessor(factory -> {
+      for (String name : factory.getBeanDefinitionNames()) {
+        factory.getBeanDefinition(name).setLazyInit(true);
+      }
+      context.removeBeanDefinition(TaskManagementConfigUtils.SCHEDULED_ANNOTATION_PROCESSOR_BEAN_NAME);
+    });
+    return context;
   }
 
   private static void runMigrations(AnnotationConfigApplicationContext context, String[] args) {

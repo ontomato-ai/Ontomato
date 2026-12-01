@@ -64,7 +64,7 @@ export const ossPlatformPages: readonly PlatformPage[] = [
 
 /**
  * Every route the shared pages need: the edition's settings pages and the former parents' addresses. Pages this package
- * does not ship, such as an edition's own permissions and licence, are routed by the edition.
+ * does not ship, such as an edition's own permissions, are routed by the edition.
  */
 export function sharedPageRoutes(pages: readonly PlatformPage[] = ossPlatformPages): RouteRecordRaw[] {
   const shared = pages.filter((page) => page.path in platformPageComponents);

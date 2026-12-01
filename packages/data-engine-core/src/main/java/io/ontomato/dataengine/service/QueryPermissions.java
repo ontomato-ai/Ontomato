@@ -178,6 +178,10 @@ public final class QueryPermissions {
   }
 
   public static JSONArray mask(JSONArray rows, JSONObject graph, UserDataPermission permission) {
+    return mask(rows, graph, permission, false);
+  }
+
+  static JSONArray mask(JSONArray rows, JSONObject graph, UserDataPermission permission, boolean allowUnmatchedColumns) {
     var sources = sources(graph);
     Set<String> denied = new HashSet<>();
     sources.forEach((key, values) -> {
@@ -187,8 +191,9 @@ public final class QueryPermissions {
     for (Object value : rows) {
       if (!(value instanceof Map<?, ?>)) throw new IllegalArgumentException("Result rows must be objects");
       JSONObject row = JSON.parseObject(JSON.toJSONString(value, JSONWriter.Feature.WriteMapNullValue));
-      if (!row.keySet().equals(sources.keySet())) throw new IllegalArgumentException("Result columns do not match source analysis");
+      if (!allowUnmatchedColumns && !row.keySet().equals(sources.keySet())) throw new IllegalArgumentException("Result columns do not match source analysis");
       for (String key : denied) {
+        if (!row.containsKey(key)) continue;
         var dependencies = sources.get(key);
         Object cellValue = row.get(key);
         if (dependencies.size() == 1 && cellValue instanceof List<?> cells) {

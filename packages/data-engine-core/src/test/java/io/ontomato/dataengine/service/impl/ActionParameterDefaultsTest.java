@@ -8,6 +8,7 @@ import com.alibaba.fastjson2.JSONObject;
 import io.ontomato.dataengine.bean.PythonExecuteResult;
 import io.ontomato.dataengine.bean.action.Action;
 import io.ontomato.dataengine.bean.function.Function;
+import io.ontomato.dataengine.bean.function.FunctionFile;
 import io.ontomato.dataengine.bean.function.Parameter;
 import io.ontomato.dataengine.service.ABCProgramService;
 import io.ontomato.dataengine.service.IdentityService;
@@ -35,6 +36,7 @@ class ActionParameterDefaultsTest {
     function.setId("function-a");
     function.setDomainId("domain-a");
     function.setOperation(Function.OPERATION_WRITE);
+    function.setFiles(List.of(new FunctionFile("main.py", "# ontomato-python:2\nprint('{\"completed\":true}')\n")));
     function.setParameters(List.of(org, parent));
     return function;
   }

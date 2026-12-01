@@ -1174,7 +1174,7 @@ it("outputs all matching references when the list read does not page", async () 
   expect(reads).toHaveLength(1);
 });
 
-it("renders all 6 PanelRecordFieldValue types in ObjectList and ObjectSummary with localized booleans, references, arrays, and highlights", async () => {
+it("renders all 7 PanelRecordFieldValue types in ObjectList and ObjectSummary with localized booleans, references, files, arrays, and highlights", async () => {
   const projections: Record<string, DirectProjection> = {
     "universal-table": {
       ...meta,
@@ -1196,6 +1196,7 @@ it("renders all 6 PanelRecordFieldValue types in ObjectList and ObjectSummary wi
           { key: "owner", labelKey: "cols.owner" },
           { key: "meta", labelKey: "cols.meta" },
           { key: "related", labelKey: "cols.related" },
+          { key: "attachments", labelKey: "cols.attachments" },
         ],
       },
       data: { rows: { source: { type: { kind: "PlatformObjectType", id: BUSINESS_KNOWLEDGE } }, read: "query", params: {} } },
@@ -1210,7 +1211,7 @@ it("renders all 6 PanelRecordFieldValue types in ObjectList and ObjectSummary wi
         owner: { kind: "object", objectType: USER },
         navigate: { kind: "object", objectType: ROLE },
       },
-      config: { fields: ["title", "score", "enabled", "archived", "owner", "meta", "related"] },
+      config: { fields: ["title", "score", "enabled", "archived", "owner", "meta", "related", "attachments"] },
       data: { record: { source: { object: { input: "item" } }, read: "record", params: {} } },
     },
   };
@@ -1255,6 +1256,20 @@ it("renders all 6 PanelRecordFieldValue types in ObjectList and ObjectSummary wi
         false,
         { kind: "reference" as const, className: ROLE, primaryKey: "r-1", label: "Auditor" },
       ],
+      attachments: {
+        kind: "files" as const,
+        files: [
+          {
+            name: "A very long original paper file name that must stay readable.pdf",
+            url: "https://files.example.test/vector/a.pdf",
+            excerpt: "A short leading excerpt.",
+          },
+          {
+            url: "https://files.example.test/vector/b.txt",
+            excerpt: "Unnamed text excerpt.",
+          },
+        ],
+      },
     },
     highlights: {
       title: [{ start: 0, end: 2 }],
@@ -1284,12 +1299,13 @@ it("renders all 6 PanelRecordFieldValue types in ObjectList and ObjectSummary wi
           "cols.owner": "Owner",
           "cols.meta": "Meta",
           "cols.related": "Related",
+          "cols.attachments": "Attachments",
         },
       },
     },
   );
 
-  await vi.waitFor(() => expect(element.querySelectorAll("tbody td")).toHaveLength(7));
+  await vi.waitFor(() => expect(element.querySelectorAll("tbody td")).toHaveLength(8));
   const cells = [...element.querySelectorAll<HTMLElement>("tbody td")];
   // 1. localized with highlight
   expect(cells[0]!.textContent?.trim()).toBe("营收口径");
@@ -1314,10 +1330,12 @@ it("renders all 6 PanelRecordFieldValue types in ObjectList and ObjectSummary wi
   expect(relatedRefBtn.textContent?.trim()).toBe("Auditor");
   relatedRefBtn.click();
   await vi.waitFor(() => expect(instance.state.values.value.navigatedRole).toEqual({ className: ROLE, primaryKey: "r-1" }));
+  // 8. file list contributes owner names to plain cell text without exposing excerpts or URLs
+  expect(cells[7]!.textContent?.trim()).toBe("A very long original paper file name that must stay readable.pdf");
 
-  // Select row to inspect ObjectSummary rendering of the same 6 universal field types
+  // Select row to inspect ObjectSummary rendering of the same 7 universal field types
   element.querySelector<HTMLTableRowElement>("tbody tr")!.click();
-  await vi.waitFor(() => expect(element.querySelectorAll(".sdk-object-summary dd")).toHaveLength(7));
+  await vi.waitFor(() => expect(element.querySelectorAll(".sdk-object-summary dd")).toHaveLength(8));
   const summaryValues = [...element.querySelectorAll<HTMLElement>(".sdk-object-summary dd")];
   expect(summaryValues[0]!.textContent?.trim()).toBe("营收口径");
   expect(summaryValues[0]!.querySelector("mark")?.textContent).toBe("营收");
@@ -1330,6 +1348,24 @@ it("renders all 6 PanelRecordFieldValue types in ObjectList and ObjectSummary wi
     "finance", "42", "否",
   ]);
   expect(summaryValues[6]!.querySelector<HTMLButtonElement>(".sdk-object-ref-link")?.textContent?.trim()).toBe("Auditor");
+  const fileEntries = [...summaryValues[7]!.querySelectorAll<HTMLElement>(".sdk-record-file")];
+  expect(fileEntries).toHaveLength(2);
+  const namedLink = fileEntries[0]!.querySelector<HTMLAnchorElement>(".sdk-record-file-name")!;
+  expect(namedLink.textContent?.trim()).toBe("A very long original paper file name that must stay readable.pdf");
+  expect(namedLink.href).toBe("https://files.example.test/vector/a.pdf");
+  expect(namedLink.target).toBe("_blank");
+  expect(fileEntries[0]!.querySelector(".sdk-record-file-excerpt")?.textContent).toBe("A short leading excerpt.");
+  const unnamedLink = fileEntries[1]!.querySelector<HTMLAnchorElement>(".sdk-record-file-name")!;
+  expect(unnamedLink.textContent?.trim()).toBe("Document 2 · TXT");
+  expect(unnamedLink.href).toBe("https://files.example.test/vector/b.txt");
+  const namedActions = [...fileEntries[0]!.querySelectorAll<HTMLAnchorElement>(".sdk-record-file-action")];
+  expect(namedActions.map((link) => link.textContent?.trim())).toEqual(["View", "Download"]);
+  expect(namedActions[0]!.href).toBe("https://files.example.test/vector/a.pdf");
+  expect(namedActions[1]!.href).toBe("https://files.example.test/vector/a.pdf?download=true");
+  expect(namedActions[1]!.download).toBe("A very long original paper file name that must stay readable.pdf");
+  const unnamedActions = [...fileEntries[1]!.querySelectorAll<HTMLAnchorElement>(".sdk-record-file-action")];
+  expect(unnamedActions[1]!.href).toBe("https://files.example.test/vector/b.txt?download=true");
+  expect(unnamedActions[1]!.download).toBe("Document 2 · TXT.txt");
 });
 
 it("resolves heterogeneous className row identity via panelRecordObjectRef and renders universal fields in compact list without [object Object]", async () => {

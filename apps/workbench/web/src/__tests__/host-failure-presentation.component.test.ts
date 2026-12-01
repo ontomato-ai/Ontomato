@@ -67,7 +67,6 @@ async function open(address: string, answer: (request: Sent) => Response) {
     navigation: computed(() => ({ groups: [], pages: [] })),
     account: null,
     links: [],
-    navigationHidden: computed(() => false),
     systemConfig: ossSystemConfig,
     separators: { detail: ": " },
     preferences: { locales: ["en"], locale: ref("en"), setLocale: () => {}, theme: ref("light"), setTheme: () => {} },

@@ -190,9 +190,13 @@ export function createAgentHostClient(options: AgentHostClientOptions): AgentHos
       const params = { applicationId: page.applicationId, entryKey: page.entryKey, pageKey: page.pageKey };
       return assistantAgentListSchema.parse(await json(`/agents?${query(params)}`));
     },
-    listSessions(agentId, cursor) {
+    async listSessions(agentId, cursor) {
       if (options.workspace) return options.workspace.listSessions(cursor);
-      return json<AgentHostSessionPage>(`/sessions?${query({ agentId, ...(cursor ? { cursor } : {}) })}`);
+      const page = await json<AgentHostSessionPage>(`/sessions?${query({ agentId, ...(cursor ? { cursor } : {}) })}`);
+      return options.applicationId === undefined ? page : {
+        ...page,
+        sessions: page.sessions.filter(session => session.applicationId === options.applicationId),
+      };
     },
     async createSession(input, opening) {
       const body = typeof input === "string" ? { agentId: input } : input;

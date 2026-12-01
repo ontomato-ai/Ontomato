@@ -1,5 +1,6 @@
 package io.ontomato.dataengine.dataAdapter;
 
+import io.ontomato.dataengine.service.sys.bean.permission.UserDataPermission;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 import com.alibaba.fastjson2.*;
@@ -213,11 +214,13 @@ class AgentWritePostgresContractTest {
       var queryService = mock(OntologyQueryService.class);
       when(queryService.execute(any(), any())).thenAnswer(call ->
           writes.query(call.getArgument(0), null, "contract"));
-      ReflectionTestUtils.setField(http, "queries", queryService);
-      ReflectionTestUtils.setField(http, "accessService", mock(QueryAccessService.class));
+      var access = mock(QueryAccessService.class);
+      when(access.access(any())).thenReturn(new QueryAccessService.Access(
+          new QueryAccessService.GrantUser("test", "contract"), new UserDataPermission(), null, null, null));
+      var queries = new io.ontomato.dataengine.controller.OntologyQueryController(access, queryService, null, null);
       ReflectionTestUtils.setField(http, "request", new MockHttpServletRequest());
       server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-      server.createContext("/writeFunctionOperation/", exchange -> {
+      server.createContext("/", exchange -> {
         var request = new MockHttpServletRequest();
         request.setAttribute(QueryGrantService.ATTRIBUTE, JSONObject.of("domainId", "contract"));
         RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
@@ -230,7 +233,7 @@ class AgentWritePostgresContractTest {
             case "/writeFunctionOperation/insert" -> http.insert(body);
             case "/writeFunctionOperation/update" -> http.update(body);
             case "/writeFunctionOperation/delete" -> http.delete(body);
-            case "/writeFunctionOperation/query" -> JSONObject.from(http.query(body));
+            case "/ontology/query/execute-dsl" -> JSONObject.from(queries.executeDsl(body, request));
             default -> throw new IllegalArgumentException("Unexpected test endpoint");
           };
         } catch (Exception error) { result = JSONObject.of("success", false, "message", error.getMessage()); }
@@ -252,7 +255,7 @@ class AgentWritePostgresContractTest {
         assertEquals(21, jdbc.queryForObject("SELECT age FROM contract_person WHERE id='contract-person-1'", Integer.class));
       }
       String functionId = jdbc.queryForObject("SELECT function_id FROM action WHERE id=?", String.class, asset.getString("id"));
-      python(endpoint, functions.queryById(functionId).getCode());
+      python(endpoint, io.ontomato.dataengine.service.FunctionPackage.entryContent(functions.queryById(functionId).getFiles()));
       assertEquals(99, jdbc.queryForObject("SELECT age FROM contract_person WHERE id='contract-person-1'", Integer.class));
       python(endpoint, "from query_runtime import delete\ndelete('contract_person', " + fixture("valid-where.json") + ")");
       assertEquals(2, jdbc.queryForObject("SELECT count(*) FROM contract_person", Integer.class));

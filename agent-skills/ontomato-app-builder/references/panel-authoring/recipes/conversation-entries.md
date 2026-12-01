@@ -8,7 +8,9 @@ Inside a registered panel, choose between two official projection members:
   and operations. The selected agent is the target for session creation. The selected session is the target for
   history, live replies, task cards and conversation actions. The reader's current application entry determines
   which agents are available. Set `"pageComposer": "none"` on any application entry hosting `AgentChat` so the
-  page has one composer. For all six data bindings and four operations, see the
+  page has one composer. Enable `config.resultActions` when the application offers the built-in PDF, dashboard,
+  and PPT follow-up actions; the component keeps host artifact actions when the panel supplies no custom
+  `#artifact-actions` slot. For all six data bindings and four operations, see the
   [conversation workbench example](conversation-workbench.md#application-tree-skeleton) and `sdk read docs/components/AgentChat.md`.
 - **Button entry (`ConversationEntry`, `presentation="button"`, default):** Add a `ConversationEntry` projection when the page needs a button
   that opens the composer with a specific agent (`agent: "page-default"`, `{ "kind": "id", "id": "<agentId>" }`, or

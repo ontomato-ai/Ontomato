@@ -8,11 +8,9 @@ import type {
   RetainedRunMeta,
   RunMeta,
   RunResults,
-  RunEvent,
 } from "@ontomato/contracts/autotest";
 import type { HttpResponse, HttpAcknowledgement } from "@ontomato/contracts/http";
 import type { ArtifactFilePreview, ArtifactFileTreeNode } from "@ontomato/contracts/observe";
-import type { SseHeartbeatData } from "@ontomato/contracts/sse";
 import { credentialsFromRequest, requireDomainId, type AuthenticatedRequest } from "../../../utils/request-identity";
 import type { RunConfig } from "./types";
 /**
@@ -25,10 +23,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { type NextFunction, Request, Response, Router } from "express";
 
-import { t , tApp } from "../../../i18n";
+import { t } from "../../../i18n";
 import { createLogger } from "../../../logging/logger";
 import { sendError } from "../../../utils/http-error-response";
-import { initializeSse } from "../../../utils/sse";
 import {
   createEmptyCaseSet,
   deleteCaseSet,
@@ -39,12 +36,10 @@ import {
   listCaseSets,
   updateCaseSet,
 } from "./cases/repository";
+import { launchAutotestRun } from "./runner/launch-run";
 import {
   getActiveRun,
-  isRunActive,
-  startRun,
   stopRun,
-  subscribeRunEvents,
 } from "./runner/run-controller";
 import {
   computeSummary,
@@ -285,14 +280,6 @@ router.put("/case-sets/:id", requireManagement(workbenchManagement.opsCaseSetsCh
  */
 router.post("/runs", requireManagement(workbenchManagement.opsRunsStart), async (req: Request, res: Response<HttpResponse<RunMeta>>) => {
   try {
-    if (isRunActive()) {
-      res.status(409).json({
-        success: false,
-        error: "A run is already active",
-      });
-      return;
-    }
-
     const { caseSetId, temporaryCases, concurrency, rounds, caseTimeoutSeconds } =
       req.body as Partial<RunConfig> & {
         temporaryCases?: unknown;
@@ -301,54 +288,26 @@ router.post("/runs", requireManagement(workbenchManagement.opsRunsStart), async 
     const identity = req as AuthenticatedRequest;
     const domainId = requireDomainId(identity);
 
-    if (
-      caseTimeoutSeconds !== undefined &&
-      (typeof caseTimeoutSeconds !== "number" ||
-        !Number.isFinite(caseTimeoutSeconds) ||
-        caseTimeoutSeconds <= 0)
-    ) {
-      res.status(400).json({ success: false, error: "caseTimeoutSeconds must be greater than 0" });
-      return;
-    }
-
-    let resolvedCaseSetId = caseSetId;
-
-    if (!resolvedCaseSetId && Array.isArray(temporaryCases) && temporaryCases.length > 0) {
-      try {
-        await assertManagement(workbenchManagement.opsCaseSetsImport, identity, credentialsFromRequest(identity));
-      } catch (error) {
-        sendError(res, error);
-        return;
-      }
-      const { caseSet } = importCaseSet(
-        tApp("diag.autotest.routes.0", { p0: Date.now() }),
-        temporaryCases,
-        domainId,
-      );
-      resolvedCaseSetId = caseSet.id;
-    }
-
-    if (!resolvedCaseSetId) {
-      res.status(400).json({ success: false, error: "caseSetId or temporaryCases is required" });
-      return;
-    }
-
-    const runConfig: RunConfig = {
+    const meta = await launchAutotestRun({
       domainId,
-      caseSetId: resolvedCaseSetId,
+      userId: identity.userId,
+      token: identity.token,
+      apiKey: identity.apiKey,
+      caseSetId,
+      temporaryCases,
       concurrency,
       rounds,
-      caseTimeoutMs:
-        caseTimeoutSeconds === undefined ? autotestConfig.caseTimeoutMs : caseTimeoutSeconds * 1000,
-      userId: identity.userId,
-      tk: identity.token,
-      apiKey: identity.apiKey,
-    };
-
-    const meta = await startRun(runConfig);
+      caseTimeoutSeconds: caseTimeoutSeconds as number | undefined,
+      assertImportAccess: () =>
+        assertManagement(workbenchManagement.opsCaseSetsImport, identity, credentialsFromRequest(identity)),
+    });
 
     res.status(201).json({ success: true, data: meta });
   } catch (error) {
+    if (error && typeof error === "object" && "status" in error) {
+      sendError(res, error);
+      return;
+    }
     const msg = error instanceof Error ? error.message : String(error);
     logger.error("Failed to start run", { error: msg });
     res.status(400).json({ success: false, error: msg });
@@ -459,83 +418,6 @@ router.post("/runs/:id/stop", requireManagement(workbenchManagement.opsRunsStop)
     logger.error("Failed to stop run", { error: msg, runId: req.params.id });
     res.status(400).json({ success: false, error: msg });
   }
-});
-
-/**
- * GET /runs/:id/events - SSE stream of run events.
- */
-router.get("/runs/:id/events", readRun, requireOwnedRun, (req: Request, res: Response) => {
-  const runId = req.params.id;
-
-  initializeSse(res);
-
-  const unsubscribe = subscribeRunEvents(runId, (event: RunEvent) => {
-    try {
-      if (!res.writableEnded) {
-        res.write(`data: ${JSON.stringify(event)}\n\n`);
-      }
-      // Close SSE connection after run completes
-      if (event.type === "run_complete") {
-        if (!res.writableEnded) {
-          res.write("data: [DONE]\n\n");
-        }
-        cleanup();
-      }
-    } catch {
-      // Connection closed
-    }
-  });
-
-  if (!unsubscribe) {
-    // Run is not active; send current state and close
-    const storedMeta = loadRunMeta(runId);
-    const meta = storedMeta ? settleStaleRunMeta(storedMeta) : null;
-    if (meta) {
-      const results = loadCaseResults(runId);
-      const summary = computeSummary(results, meta.summary.total || results.length);
-      res.write(
-        `data: ${JSON.stringify({
-          type: "run_complete",
-          runId,
-          timestamp: Date.now(),
-          data: { summary, status: meta.status },
-        } satisfies RunEvent)}\n\n`
-      );
-    }
-    res.write("data: [DONE]\n\n");
-    if (!res.writableEnded) res.end();
-    return;
-  }
-
-  // Heartbeat to keep connection alive
-  const heartbeat = setInterval(() => {
-    try {
-      if (!res.writableEnded) {
-        res.write("event: heartbeat\n");
-        res.write(`data: ${JSON.stringify({ ts: Date.now() } satisfies SseHeartbeatData)}\n\n`);
-      }
-    } catch {
-      cleanup();
-    }
-  }, 15000);
-
-  // Auto-close after 2 hours (long runs should reconnect)
-  const maxConnectionTimeout = setTimeout(
-    () => {
-      logger.info("Run SSE connection timed out (2h)", { runId });
-      cleanup();
-    },
-    2 * 60 * 60 * 1000
-  );
-
-  function cleanup(): void {
-    clearInterval(heartbeat);
-    clearTimeout(maxConnectionTimeout);
-    unsubscribe?.();
-    if (!res.writableEnded) res.end();
-  }
-
-  req.on("close", cleanup);
 });
 
 /* ================================================================== */

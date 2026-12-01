@@ -1,10 +1,12 @@
 import { z } from "zod";
 import type { PanelOperationOutcome } from "@ontomato/contracts/panel-agent";
 import { runtimeJsonObjectSchema, type RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values";
-import { ACTION, CHECK_ACTION_SANDBOX_PERMISSION, DELETE_ACTION, FUNCTION, SET_ACTION_STATUS, TRIAL_ACTION } from "@ontomato/contracts/panel-client-requests";
+import { ACTION, CHECK_ACTION_SANDBOX_PERMISSION, DATA_QUERY_GATEWAY, DELETE_ACTION, FUNCTION, SET_ACTION_STATUS, TRIAL_ACTION } from "@ontomato/contracts/panel-client-requests";
 import { DATA_ADAPTER_CONFIG } from "@ontomato/contracts/platform-object-types";
 import { panelFormTargetSchema } from "@ontomato/contracts/panel-manifest";
 import { panelFormDescriptionSchema, panelFormSaveInputSchema } from "@ontomato/contracts/panel-projection";
+import { panelFileInputSchema, panelUploadPointer, type PanelUploadDeclaration } from "@ontomato/contracts/panel-upload";
+import type { PanelOwnerOperationDescriptor } from "@ontomato/contracts/panel-operations";
 import { tForLocale } from "../../i18n";
 import { HttpError } from "../../utils/errors";
 import { checkSandboxPermission, sandboxPermissionResultSchema } from "../product-panels/sandbox-permission";
@@ -13,6 +15,7 @@ import type {
   PanelBatchCalls, PanelImpactInspector, PanelOperationHost, PanelOperationTarget, PanelRecordTarget, PanelServerOperation,
   SinglePanelOperationOutcome,
 } from "../product-panels/server-operations";
+import type { PanelUploadedFile } from "../product-panels/upload-store";
 import { readyPayload } from "../product-panels/registered-data-read";
 import {
   affected, ownerEnvelopeSchema, ownerPost, ownerWriteFailure, refusalRead, remove, save, savedIdSchema, targetLabel,
@@ -31,10 +34,91 @@ import { readRefusal } from "./object-actions";
 const deletedSchema = z.object({}).strict();
 const emptyTrialSample = { objDatas: [], relDatas: [], vectorDatas: [] };
 const trialJsonInput = z.union([z.string(), runtimeJsonObjectSchema]);
-const trialInputSchema = z.object({
+const trialBaseInputSchema = z.object({
   sample: trialJsonInput.default(emptyTrialSample),
   parameters: trialJsonInput.default({}),
+});
+const trialInputSchema = trialBaseInputSchema.extend({
+  files: z.record(z.string().min(1), z.union([panelFileInputSchema, z.null()])).optional(),
 }).strict();
+const trialFileInputJsonSchema = cachedZodToRuntimeJsonSchema(
+  panelFileInputSchema,
+  { effectStrategy: "input" },
+);
+const trialInputFactSchema = z.object({
+  parameters: z.array(z.object({
+    name: z.string().min(1),
+    type: z.string().min(1),
+    description: z.string().nullish(),
+  }).passthrough()).default([]),
+  maxFileBytes: z.number().int().positive().optional(),
+}).passthrough();
+
+function baseTrialInputSchema(locale?: string): PanelOwnerOperationDescriptor["inputSchema"] {
+  const translate = (key: string) => tForLocale(locale, `panels.action.trial.${key}`);
+  return {
+    type: "object",
+    properties: {
+      sample: {
+        type: "string", format: "textarea", default: JSON.stringify(emptyTrialSample),
+        title: translate("sampleTitle"), description: translate("sampleHelp"),
+      },
+      parameters: {
+        type: "string", format: "textarea", default: "{}",
+        title: translate("parametersTitle"), description: translate("parametersHelp"),
+      },
+    },
+    additionalProperties: false,
+  };
+}
+
+function trialFileParameters(factPayload: unknown) {
+  const parsed = trialInputFactSchema.parse(factPayload);
+  const fileParams = parsed.parameters.filter(param => param.type === "TYPE_FILE");
+  return { fileParams, maxFileBytes: parsed.maxFileBytes };
+}
+
+function renderActionTrialInputSchema(factPayload: unknown, locale?: string): PanelOwnerOperationDescriptor["inputSchema"] {
+  const base = baseTrialInputSchema(locale);
+  const { fileParams } = trialFileParameters(factPayload);
+  if (!fileParams.length) return base;
+  return {
+    ...base,
+    properties: {
+      ...(base.properties as Record<string, RuntimeJsonValue>),
+      files: {
+        type: "object",
+        properties: Object.fromEntries(fileParams.map(param => [param.name, {
+          anyOf: [trialFileInputJsonSchema, { type: "null" }],
+          title: param.name,
+          ...(param.description ? { description: param.description } : {}),
+        }])),
+        additionalProperties: false,
+      },
+    },
+  };
+}
+
+function renderActionTrialUploads(factPayload: unknown): [PanelUploadDeclaration, ...PanelUploadDeclaration[]] | undefined {
+  const { fileParams, maxFileBytes } = trialFileParameters(factPayload);
+  if (!fileParams.length) return undefined;
+  if (maxFileBytes === undefined) {
+    throw new HttpError(502, "The action owner did not declare maxFileBytes for trial file parameters", "OWNER_RESPONSE_INVALID");
+  }
+  const uploads = fileParams.map(param => ({
+    input: panelUploadPointer(["files", param.name]),
+    maxBytes: maxFileBytes,
+  }));
+  return [uploads[0]!, ...uploads.slice(1)];
+}
+
+function isUploadedTrialFile(value: unknown): value is PanelUploadedFile {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    && typeof (value as PanelUploadedFile).name === "string"
+    && typeof (value as PanelUploadedFile).mime === "string"
+    && typeof (value as PanelUploadedFile).size === "number"
+    && Buffer.isBuffer((value as PanelUploadedFile).bytes);
+}
 
 const trialReceiptSchema = z.object({
   trialId: z.string(),
@@ -278,25 +362,17 @@ export const m6ServerOperations = [
     targetInput: "action",
     targetLabel: (host: Host, target: PanelRecordTarget) => targetLabel(host, target, "/action/queryById", "ACTION_UNAVAILABLE"),
     describeLocalInputSchema(locale) {
-      const translate = (key: string) => tForLocale(locale, `panels.action.trial.${key}`);
-      return {
-        type: "object",
-        properties: {
-          sample: {
-            type: "string", format: "textarea", default: JSON.stringify(emptyTrialSample),
-            title: translate("sampleTitle"), description: translate("sampleHelp"),
-          },
-          parameters: {
-            type: "string", format: "textarea", default: "{}",
-            title: translate("parametersTitle"), description: translate("parametersHelp"),
-          },
-        },
-        additionalProperties: false,
-      };
+      return baseTrialInputSchema(locale);
+    },
+    inputForm: {
+      reads: [],
+      readsForTarget: (target) => [{ call: { type: ACTION, name: "trialInput", parameters: { primaryKey: target.primaryKey } } }],
+      schema: (results, locale) => renderActionTrialInputSchema(readyPayload(results[0]!).payload, locale),
+      uploads: (results) => renderActionTrialUploads(readyPayload(results[0]!).payload),
     },
     async execute(host: PanelOperationHost, target: PanelOperationTarget, input: Record<string, unknown>): Promise<SinglePanelOperationOutcome> {
       if (target.kind !== "object") throw new Error("The trial acts on a saved action");
-      const parsed = trialInputSchema.parse(input);
+      const parsed = trialBaseInputSchema.parse(input);
       const sample = parseTrialObject(parsed.sample);
       const parameters = parseTrialObject(parsed.parameters);
       if (!sample || !parameters) {
@@ -306,7 +382,34 @@ export const m6ServerOperations = [
           message: tForLocale(host.locale, "panels.action.trial.invalidJson"),
         };
       }
-      const envelope = await ownerPost(host, "/action/trial", { id: target.primaryKey, sample, parameters }, ownerEnvelopeSchema);
+      const rawFiles = input.files && typeof input.files === "object" && !Array.isArray(input.files)
+        ? (input.files as Record<string, unknown>)
+        : undefined;
+      const stagedFiles: Array<{ name: string; file: PanelUploadedFile }> = [];
+      if (rawFiles) {
+        for (const [name, value] of Object.entries(rawFiles)) {
+          if (isUploadedTrialFile(value)) stagedFiles.push({ name, file: value });
+        }
+      }
+      let envelope: z.infer<typeof ownerEnvelopeSchema>;
+      if (stagedFiles.length > 0) {
+        const body = new FormData();
+        body.set("id", target.primaryKey);
+        body.set("sample", JSON.stringify(sample));
+        body.set("parameters", JSON.stringify(parameters));
+        const fileMap: Record<string, number> = {};
+        stagedFiles.forEach(({ name, file }, index) => {
+          fileMap[name] = index;
+          body.append("file", new Blob([new Uint8Array(file.bytes)], { type: file.mime }), file.name);
+        });
+        body.set("fileMap", JSON.stringify(fileMap));
+        const response = await host.request(`${DATA_QUERY_GATEWAY}/action/trial`, { method: "POST", body });
+        if (!response.ok && response.status !== 403 && response.status !== 422)
+          throw new HttpError(response.status, "Owner request failed: /action/trial", "OWNER_UNAVAILABLE");
+        envelope = ownerEnvelopeSchema.parse(await response.json());
+      } else {
+        envelope = await ownerPost(host, "/action/trial", { id: target.primaryKey, sample, parameters }, ownerEnvelopeSchema);
+      }
       if (!envelope.success) return ownerWriteFailure(envelope, "ACTION_TRIAL_FAILED", "The owner could not run the action trial");
       return { kind: "success", data: trialReceiptSchema.parse(envelope.data), affected: affected(ACTION, target.primaryKey, [ACTION]) };
     },

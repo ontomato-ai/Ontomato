@@ -821,4 +821,87 @@ class OntologyModelPanelReadsTest {
         return read.handler().read(subject, parameters);
     }
 
+    @Test
+    void customerRowsConvertValidVectorFieldsToFilesAndDegradeInvalidOrMaskedValues() {
+        var attributes = List.of(
+                attribute("doc", "id", true, false),
+                new AttributeView("doc", "attachments", "Attachments", "vector", "", true, false, false),
+                new AttributeView("doc", "masked_files", "Masked Files", "vector", "", true, false, false),
+                new AttributeView("doc", "empty_files", "Empty Files", "vector", "", true, false, false),
+                new AttributeView("doc", "plain_text", "Plain Text", "vector", "", true, false, false),
+                new AttributeView("doc", "malformed", "Malformed", "vector", "", true, false, false),
+                new AttributeView("doc", "nonstandard", "Nonstandard", "vector", "", true, false, false),
+                new AttributeView("doc", "json_string", "JSON String", "vector", "", true, false, false),
+                new AttributeView("doc", "text_col", "Text Column", "text", "", true, false, false));
+        var owner = new CustomerObjectPanelRows("doc", attributes);
+
+        String longText = "  First\tline\n\nSecond\u3000line  " + "a".repeat(260);
+        var attachments = JSONArray.of(
+                JSONObject.of("path", "http://card/vectorResource/resource/vector-_doc-attachments-d1/u1.pdf",
+                        "name", "Q4 Report.pdf",
+                        "text", longText),
+                JSONObject.of("path", "http://card/vectorResource/resource/vector-_doc-attachments-d1/u2.txt",
+                        "text", "   \n\t  "),
+                JSONObject.of("path", "http://card/vectorResource/resource/vector-_doc-attachments-d1/u3.png",
+                        "name", "   ",
+                        "text", "Short summary"));
+        String jsonStringValue = "[{\"path\":\"http://card/vectorResource/resource/vector-_doc-json_string-d1/s1.md\",\"name\":\"readme.md\",\"text\":\"hello  world\"}]";
+        var nonstandard = JSONArray.of(JSONObject.of("text", "missing path"));
+        var textColValue = JSONArray.of(JSONObject.of("path", "http://card/file.pdf", "text", "not a vector attr"));
+
+        var row = JSONObject.of(
+                "attachments", attachments,
+                "masked_files", "****",
+                "empty_files", new JSONArray(),
+                "plain_text", "just plain text",
+                "malformed", "[{\"path\":\"broken\"",
+                "nonstandard", nonstandard,
+                "json_string", jsonStringValue,
+                "text_col", textColValue);
+
+        var record = owner.record("d1", JSONObject.of("success", true, "data", JSONObject.of("data", row)));
+        var fields = (Map<?, ?>) record.get("fields");
+
+        // Standard vector array -> {kind:"files", files:[...]} with normalized/truncated excerpt and optional name.
+        var filesValue = (Map<?, ?>) fields.get("attachments");
+        assertEquals("files", filesValue.get("kind"));
+        var files = (List<?>) filesValue.get("files");
+        assertEquals(3, files.size());
+
+        var first = (Map<?, ?>) files.get(0);
+        assertEquals("Q4 Report.pdf", first.get("name"));
+        assertEquals("http://card/vectorResource/resource/vector-_doc-attachments-d1/u1.pdf", first.get("url"));
+        String firstExcerpt = (String) first.get("excerpt");
+        assertEquals(240, firstExcerpt.length());
+        assertTrue(firstExcerpt.startsWith("First line Second line aaaa"));
+
+        var second = (Map<?, ?>) files.get(1);
+        assertFalse(second.containsKey("name"));
+        assertEquals("http://card/vectorResource/resource/vector-_doc-attachments-d1/u2.txt", second.get("url"));
+        assertFalse(second.containsKey("excerpt"));
+
+        var third = (Map<?, ?>) files.get(2);
+        assertFalse(third.containsKey("name"));
+        assertEquals("http://card/vectorResource/resource/vector-_doc-attachments-d1/u3.png", third.get("url"));
+        assertEquals("Short summary", third.get("excerpt"));
+
+        // JSON string on a vector attribute also parses into {kind:"files"}.
+        var fromString = (Map<?, ?>) fields.get("json_string");
+        assertEquals("files", fromString.get("kind"));
+        assertEquals(List.of(Map.of(
+                "name", "readme.md",
+                "url", "http://card/vectorResource/resource/vector-_doc-json_string-d1/s1.md",
+                "excerpt", "hello world")), fromString.get("files"));
+
+        // Masked vector field MUST remain plain string "****", never a files payload.
+        assertEquals("****", fields.get("masked_files"));
+
+        // Empty array, plain text, malformed JSON, nonstandard structure, and non-vector attributes stay plain text.
+        assertEquals("[]", fields.get("empty_files"));
+        assertEquals("just plain text", fields.get("plain_text"));
+        assertEquals("[{\"path\":\"broken\"", fields.get("malformed"));
+        assertEquals("[{\"text\":\"missing path\"}]", fields.get("nonstandard"));
+        assertEquals("[{\"path\":\"http://card/file.pdf\",\"text\":\"not a vector attr\"}]", fields.get("text_col"));
+    }
+
 }

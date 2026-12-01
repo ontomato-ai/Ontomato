@@ -3,8 +3,6 @@ package io.ontomato.dataengine.controller;
 import io.ontomato.dataengine.service.authorization.ManagementRequestAccess.Owned;
 
 import io.ontomato.dataengine.dao.JSONRuleDao;
-import io.ontomato.dataengine.service.OntologyQueryService;
-import io.ontomato.dataengine.service.QueryAccessService;
 import io.ontomato.dataengine.service.PreviewExecution;
 import io.ontomato.dataengine.service.QueryGrantService;
 import io.ontomato.dataengine.util.WriteWhereValidator;
@@ -28,13 +26,13 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseBody;
 import org.springframework.web.bind.annotation.RestController;
-import org.springframework.web.multipart.MultipartFile;
 
 import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
 import com.alibaba.fastjson2.JSONWriter;
 import com.alibaba.fastjson2.JSONWriter.Feature;
+import io.ontomato.dataengine.bean.VectorResource;
 import io.ontomato.dataengine.service.WriteFunctionOperationService;
 
 import lombok.extern.slf4j.Slf4j;
@@ -45,8 +43,6 @@ import lombok.extern.slf4j.Slf4j;
 public class WriteFunctionOperationController {
 
     @Autowired private HttpServletRequest request;
-    @Autowired private QueryAccessService accessService;
-    @Autowired private OntologyQueryService queries;
 
     @Autowired private JSONRuleDao jsonRuleDao;
 
@@ -186,22 +182,14 @@ public class WriteFunctionOperationController {
 		return ret;
     }
 	
-	@PostMapping("/writeFunctionOperation/query")
-    @ResponseBody
-    public Map<String, Object> query(@RequestBody JSONObject param) throws Exception {
-		JSONObject dsl = validDslJsonFormat(param);
-        grant();
-        return queries.execute(dsl, accessService.access(request));
-    }
-	
-
     @PostMapping("/writeFunctionOperation/appendVector")
     public JSONObject appendVector(@RequestBody JSONObject body) throws Exception {
 		previewRefusal();
         byte[] bytes=vectorBytes(body);
         try(var input=new ByteArrayInputStream(bytes)) {
             checkClasses(requiredText(body, "className"));
-            writeFunctionOperationService.appendVector(requiredText(body, "className"),requiredText(body, "attrName"),requiredText(body, "objectId"),body.getString("text"),input,getSuffix(body.getString("fileName")),grant().getString("sandboxId"),grant().getString("domainId"));
+            String rawFileName = optionalText(body, "fileName");
+            writeFunctionOperationService.appendVector(requiredText(body, "className"),requiredText(body, "attrName"),requiredText(body, "objectId"),body.getString("text"),input,getSuffix(rawFileName),VectorResource.normalizeName(rawFileName),grant().getString("sandboxId"),grant().getString("domainId"));
         }
         return JSONObject.of("success",true);
     }
@@ -218,6 +206,14 @@ public class WriteFunctionOperationController {
     private static String requiredText(JSONObject body, String field) {
         if (!(body.get(field) instanceof String value) || value.isBlank())
             throw new IllegalArgumentException(field + ": expected a nonempty string; supply this field as text");
+        return value;
+    }
+
+    private static String optionalText(JSONObject body, String field) {
+        Object raw = body.get(field);
+        if (raw == null) return null;
+        if (!(raw instanceof String value))
+            throw new IllegalArgumentException(field + ": expected a string; supply this field as text");
         return value;
     }
 
@@ -280,10 +276,4 @@ public class WriteFunctionOperationController {
 		}
 		return "";
 	}
-	
-	private JSONObject validDslJsonFormat(JSONObject param) {
-        if (!(param.get("dsl") instanceof Map<?, ?> dsl) || dsl.isEmpty())
-            throw new IllegalArgumentException("dsl: expected one nonempty JSON object; send {\"dsl\":{...}}, not an array or JSON string");
-        return param.getJSONObject("dsl");
-    }	
 }

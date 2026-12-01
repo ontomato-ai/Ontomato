@@ -104,15 +104,7 @@ export async function readAssistantTurnEvidence(
           : {}),
       })),
       dataCount: datasets.reduce((n, d) => n + d.data.length, 0),
-      objectClasses: [
-        ...new Set(
-          datasets.flatMap(
-            (d) =>
-              d.sourceAnalysis ? d.sourceAnalysis.nodes.filter((n) => n.kind === "class").map((n) => n.className) :
-                d.abcProgram?.outKeyRefs?.flatMap((r) => r.className ? [r.className] : []) ?? [],
-          ),
-        ),
-      ],
+      objectClasses: [...new Set(datasets.flatMap(dataset => dataset.sourceClasses ?? []))],
       createdAt: new Date(child?.run.createdAt ?? evidence.snapshot.createdAt ?? turn.created_at),
       updatedAt: new Date(child?.run.finishedAt ?? child?.run.createdAt ?? evidence.snapshot.createdAt ?? turn.created_at),
     });

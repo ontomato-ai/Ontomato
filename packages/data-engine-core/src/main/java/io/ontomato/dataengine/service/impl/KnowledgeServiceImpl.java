@@ -10,7 +10,9 @@ import io.ontomato.dataengine.dao.KnowledgeEntity;
 import io.ontomato.dataengine.service.BusinessConfigService;
 import io.ontomato.dataengine.service.KnowledgeService;
 import io.ontomato.dataengine.service.LangService;
+import io.ontomato.dataengine.service.OwnerRefusal;
 import io.ontomato.dataengine.service.UntitledKnowledgeTitlePrefix;
+import java.sql.Timestamp;
 import java.util.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -65,6 +67,7 @@ public class KnowledgeServiceImpl implements KnowledgeService {
         knowledgeEntity.setKnowledgeText(bk);
         knowledgeEntity.setStatus(status);
         knowledgeEntity.setKnowledgeTags(listknowledgeTags);
+        validateStoredEnums(knowledgeEntity);
 
         knowledgeDao.insertKnowledge(knowledgeEntity.getKnowledgeID(),
                 user.getDomainId(),
@@ -123,6 +126,7 @@ public class KnowledgeServiceImpl implements KnowledgeService {
             knowledgeEntity.setCreatorType(1); //User edit
             knowledgeEntity.setModifyTime(new Date());
             knowledgeEntity.setKnowledgeTags(listknowledgeTags);
+            validateStoredEnums(knowledgeEntity);
 
             knowledgeDao.insertKnowledge(knowledgeEntity.getKnowledgeID(),
                     user.getDomainId(),
@@ -146,6 +150,40 @@ public class KnowledgeServiceImpl implements KnowledgeService {
             auditLog.setParamter(JSONObject.toJSONString(knowledgeEntity));
             auditLog.setOperateTime(System.currentTimeMillis());
             auditLogDao.save(auditLog, user.getDomainId());
+    }
+
+  @Override
+    public KnowledgeEntity insertDomainConfig(KnowledgeEntity knowledge, String domainId,
+                                              Timestamp modifyTime, String vector) {
+        validateStoredEnums(knowledge);
+        if (knowledgeDao.exists(knowledge.getKnowledgeID())) {
+            throw new OwnerRefusal("KNOWLEDGE_ID_IN_USE",
+                    "knowledge_id '" + knowledge.getKnowledgeID() + "' is already in use");
+        }
+        knowledgeDao.insertDomainConfig(
+                knowledge.getKnowledgeID(),
+                domainId,
+                knowledge.getKnowledgeTitle(),
+                knowledge.getKnowledgeText(),
+                knowledge.getKnowledgeTags(),
+                knowledge.getCreatorType(),
+                knowledge.getStatus(),
+                modifyTime,
+                vector);
+        return knowledge;
+    }
+
+    private static void validateStoredEnums(KnowledgeEntity entry) {
+        int status = entry.getStatus();
+        if (status != 0 && status != 1) {
+            throw new OwnerRefusal("KNOWLEDGE_STATUS_INVALID",
+                    "status: expected 0 or 1, got " + status);
+        }
+        int creatorType = entry.getCreatorType();
+        if (creatorType != 0 && creatorType != 1) {
+            throw new OwnerRefusal("KNOWLEDGE_CREATOR_TYPE_INVALID",
+                    "creator_type: expected 0 or 1, got " + creatorType);
+        }
     }
 
   @Override

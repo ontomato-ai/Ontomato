@@ -78,8 +78,11 @@ runtime host. A check that cannot be admitted does not change the finished reply
 Provider `ontology` publishes analyst and data-retrieval. The retriever mounts
 only data-retrieval, whose package also carries the query commands. New delivery uses
 `node skills/data-retrieval/scripts/dataset.mjs deliver @work/q.json --meta @work/delivery.json`.
-[Query packages](query-package.md) owns the file manifest, parameter bindings and
-Python computation fragment. A plain DSL JSON is the one-file shorthand.
+Submit `recipe.kind = "files"` with `files`, parameter values and column labels.
+Pass one DSL JSON file for a parameterless query, or list the Python entrypoint
+and the files it uses. See [Function files](function-package.md). Delivery freezes
+the accepted files with `filesSha256` and `executionInputSha256`. Metric
+recipes also carry the frozen `files` and actual parameters.
 
 `POST /ontology/retrievals/:id/runs/:runId/outputs` takes existing
 `prepareDatasetSchema` and UUID Idempotency-Key; returns 202 `{id}`.
@@ -119,10 +122,12 @@ list. A reader of an already stored file drops those two fields before applying
 the current view; new submissions must not send them.
 
 `DatasetPayload` remains the sole dataset schema. New outputs use
-`workbench.dataset.v2` and freeze the complete package and actual parameter values;
-metric outputs retain kind:metric plus their host-resolved frozen package.
-Historical v1 files keep their exact original bytes and receipts and are decoded
-only at the read boundary. New dsl/python recipe submissions are rejected. Java
+`workbench.dataset.v2` and freeze the executed files and actual parameter
+values. Metric recipes retain their metric selector and accept optional frozen
+files and digests. At the read boundary, historical v1 recipes retain their
+source text, and older v2 recipes expose their original files without assigning
+the old manifest digest to those files. The original bytes and receipts are
+preserved. New DSL and Python submissions use file arrays. Java
 verifies receipt ownership/digest against immutable registered bytes. A receipt
 without a file publishes nothing; edited files stay generic. Latest accepted
 occurrence per path forms current output; historical IDs remain and inherited
@@ -217,10 +222,9 @@ MetricView remodeling, general MCP, knowledge governance, stored-data conversion
 and artifact retention stay outside this cutover.
 
 Source analysis is the shared [query subgraph](query-subgraph.md). Java derives
-DSL graphs from the frozen package, then composes the declared Python computation
-fragment. Model metadata supplies only output labels, business self-checks and
-metric-use explanations. The host supplies the admitted question and confirmed
-decision IDs. Legacy stored sources remain read-boundary compatibility.
-`dataset.mjs preview @query.json --meta @delivery.json` executes under the same
-permissions; identical preview/delivery inputs reuse their execution key. No
-preview or extra model round is required before deliver.
+pure DSL sources directly and resolves Python output columns from the executed
+DSL queries and returned keys before masking the final rows. The retriever
+supplies labels and business self-checks. The host supplies the admitted
+question and confirmed decision IDs. Immutable v1 recipes remain readable.
+`dataset.mjs preview work/query.json --meta @work/delivery.json` executes under
+the same permissions. Identical preview and delivery inputs reuse their execution key.

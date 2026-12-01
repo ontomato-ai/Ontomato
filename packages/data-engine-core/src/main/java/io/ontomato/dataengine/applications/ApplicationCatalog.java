@@ -1212,7 +1212,6 @@ public class ApplicationCatalog {
                         throw bad("Built-in application entry " + use.pageKey() + " must reference a platform panel: " + use.panelId());
                 if (d.framePanelId() != null && !BuiltinProductIds.isValid(d.framePanelId()))
                     throw bad("Built-in application " + d.id() + " framePanelId must reference a platform panel: " + d.framePanelId());
-                requireConversationFrame(declaration.panelUses(), d.framePanelId());
                 if (d.entry() == null || !(d.entry().get("path") instanceof String path) || path.isBlank())
                     throw bad("A built-in requires an entry path");
                 var root = builtinPanelRoot(d.entry());
@@ -1590,11 +1589,6 @@ public class ApplicationCatalog {
         return result;
     }
 
-    private static void requireConversationFrame(List<ApplicationPanelUse> uses, String framePanelId) {
-        if (framePanelId == null && uses.stream().anyMatch(ApplicationPanelUse::frameConversationEntry))
-            throw bad("Frame conversation entry requires an application frame containing AgentChat");
-    }
-
     private static void validatePanelSettings(PanelSettings settings) {
         if (settings.framePanelId() != null && settings.framePanelId().isBlank())
             throw bad("framePanelId must be nonblank");
@@ -1628,7 +1622,6 @@ public class ApplicationCatalog {
         if (supplied != null) validate(supplied);
         var settings = new PanelSettings(body.framePanelId(), body.theme(), body.delivery());
         validatePanelSettings(settings);
-        requireConversationFrame(uses, settings.framePanelId());
         var subject = new ApplicationSubject(user);
         existing.ifPresent(subject::requireEdit);
         return transactions.execute(tx -> {

@@ -5,22 +5,28 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
+import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.ontomato.dataengine.bean.action.Action;
 import io.ontomato.dataengine.bean.function.Function;
+import io.ontomato.dataengine.bean.function.FunctionFile;
 import io.ontomato.dataengine.bean.function.ReturnDef;
 import io.ontomato.dataengine.dao.ActionDao;
 import io.ontomato.dataengine.dao.FunctionDao;
+import io.ontomato.dataengine.service.FunctionPackage;
 import io.ontomato.dataengine.service.LangService;
 import io.ontomato.dataengine.service.OwnerFieldRefusal;
 import io.ontomato.dataengine.service.OwnerRefusal;
+import io.ontomato.dataengine.service.QueryAccessService;
 import io.ontomato.dataengine.service.agent.OntologyGenerationService;
 import io.ontomato.dataengine.service.agent.OntologyAgentStore;
 import java.util.function.Supplier;
 import io.ontomato.dataengine.service.scheduling.OntologyScheduleReferences;
 import io.ontomato.dataengine.util.CodeHashUtil;
+import io.ontomato.dataengine.util.SystemUtils;
+import io.ontomato.dataengine.util.ZipBundleUtil;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -30,6 +36,7 @@ import io.ontomato.dataengine.service.authorization.AuthorizationService.Subject
 import io.ontomato.dataengine.service.authorization.AuthorizationService.VerifiedIdentity;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.util.ReflectionTestUtils;
 
 /** The action owner names its own business refusals; execution failures keep no code. */
@@ -67,6 +74,102 @@ class ActionRefusalTest {
   }
 
   @Test
+  void zipImportReportsTheActionAndInvalidStatusAndSavesTheValidAction() throws Exception {
+    var invalid = action("invalid", Action.ORIGIN_USER, "DELETED");
+    var published = action("published", Action.ORIGIN_USER, Action.STATUS_PUBLISHED);
+    byte[] bundle = ZipBundleUtil.zip("actions.json", JSON.toJSONBytes(List.of(invalid, published)));
+
+    JSONObject result;
+    try (var system = mockStatic(SystemUtils.class)) {
+      system.when(SystemUtils::getCurUser).thenReturn(new QueryAccessService.GrantUser("author", "domain-a"));
+      result = service.importActions(bundle, "en");
+    }
+
+    assertFalse(result.getBooleanValue("success"));
+    assertEquals(1, result.getIntValue("successCount"));
+    assertEquals(1, result.getIntValue("failureCount"));
+    var failed = result.getJSONArray("failures").getJSONObject(0);
+    assertEquals(0, failed.getIntValue("index"));
+    assertEquals("invalid", failed.getString("id"));
+    assertTrue(failed.getString("message").contains("received \"DELETED\""));
+    verify(actionDao).saveWithFunction(
+        argThat(saved -> "published".equals(saved.getId()) && Action.STATUS_PUBLISHED.equals(saved.getStatus())),
+        eq("en"));
+    verify(actionDao, times(1)).saveWithFunction(any(), anyString());
+  }
+
+  @Test
+  void domainRestoreRejectsAnUnknownStatusBeforeWriting() {
+    var submitted = action("a1", Action.ORIGIN_USER, "DELETED");
+
+    var refusal = assertThrows(OwnerFieldRefusal.class,
+        () -> service.insertDomainConfig(submitted, null, null, "en"));
+
+    assertEquals("ACTION_STATUS_INVALID", refusal.code());
+    assertEquals("/status", refusal.errors().getFirst().get("field").asText());
+    verifyNoInteractions(actionDao, functionDao, generationService);
+  }
+
+  @Test
+  void domainRestoreRejectsAReadFunctionBeforeWriting() {
+    var submitted = action("a1", Action.ORIGIN_USER, Action.STATUS_PUBLISHED);
+    submitted.getFunction().setOperation(Function.OPERATION_READ);
+
+    var refusal = assertThrows(OwnerFieldRefusal.class,
+        () -> service.insertDomainConfig(submitted, null, null, "en"));
+
+    assertEquals("ACTION_FUNCTION_INVALID", refusal.code());
+    assertEquals("/function", refusal.errors().getFirst().get("field").asText());
+    verifyNoInteractions(actionDao, functionDao, generationService);
+  }
+
+  @Test
+  void domainRestoreRejectsAFunctionFromAnotherDomainBeforeWriting() {
+    var submitted = action("a1", Action.ORIGIN_USER, Action.STATUS_PUBLISHED);
+    submitted.getFunction().setDomainId("domain-b");
+
+    var refusal = assertThrows(OwnerFieldRefusal.class,
+        () -> service.insertDomainConfig(submitted, null, null, "en"));
+
+    assertEquals("ACTION_FUNCTION_INVALID", refusal.code());
+    assertEquals("/function", refusal.errors().getFirst().get("field").asText());
+    verifyNoInteractions(actionDao, functionDao, generationService);
+  }
+
+  @Test
+  void domainRestoreUsesTheOwnersDefinitionValidation() {
+    var dao = new ActionDao();
+    var jdbc = mock(JdbcTemplate.class);
+    ReflectionTestUtils.setField(dao, "jdbcTemplate", jdbc);
+    ReflectionTestUtils.setField(service, "actionDao", dao);
+    var submitted = action("a1", Action.ORIGIN_USER, Action.STATUS_PUBLISHED);
+    submitted.setApprovalMode("unknown");
+
+    var refusal = assertThrows(OwnerFieldRefusal.class,
+        () -> service.insertDomainConfig(submitted, null, null, "en"));
+
+    assertEquals("ACTION_DEFINITION_INVALID", refusal.code());
+    assertEquals("/approvalMode", refusal.errors().getFirst().get("field").asText());
+    verifyNoInteractions(jdbc);
+  }
+
+  @Test
+  void domainRestoreReportsAnOccupiedActionIdAtTheIdField() {
+    var dao = new ActionDao();
+    var jdbc = mock(JdbcTemplate.class);
+    ReflectionTestUtils.setField(dao, "jdbcTemplate", jdbc);
+    ReflectionTestUtils.setField(service, "actionDao", dao);
+    when(jdbc.update(anyString(), any(Object[].class))).thenReturn(0);
+    var submitted = action("occupied", Action.ORIGIN_USER, Action.STATUS_PENDING_REVIEW);
+
+    var refusal = assertThrows(OwnerFieldRefusal.class,
+        () -> service.insertDomainConfig(submitted, null, null, "en"));
+
+    assertEquals("ACTION_ID_CONFLICT", refusal.code());
+    assertEquals("/id", refusal.errors().getFirst().get("field").asText());
+  }
+
+  @Test
   void refusesToModifyASystemAction() {
     Action stored = action("a1", Action.ORIGIN_SYSTEM, Action.STATUS_PENDING_REVIEW);
     when(actionDao.queryById("a1")).thenReturn(new Object[] {stored, "f-a1"});
@@ -82,8 +185,8 @@ class ActionRefusalTest {
   void renamingAPublishedActionPreservesItsPublicationAndExplanation() throws Exception {
     Action stored = action("a1", Action.ORIGIN_USER, Action.STATUS_PUBLISHED);
     stored.setCodeSegments(JSONArray.of(JSONObject.of("id", "compute")));
-    stored.setCodeHash(CodeHashUtil.sha256(CODE));
-    stored.setExplanationVersion(Action.EXPLANATION_VERSION);
+    stored.setCodeHash(FunctionPackage.hash(stored.getFunction().getFiles()));
+    stored.setExplanationVersion(Function.EXPLANATION_VERSION);
     stored.setReviewedBy("reviewer");
     when(actionDao.queryById("a1")).thenReturn(new Object[] {stored, "f-a1"});
     when(functionDao.queryById("f-a1")).thenReturn(stored.getFunction());
@@ -103,18 +206,18 @@ class ActionRefusalTest {
   @Test
   void refusesToChangeTheCodeOfAPublishedAction() {
     Action stored = action("a1", Action.ORIGIN_USER, Action.STATUS_PUBLISHED);
-    stored.getFunction().setCode("# ontomato-python:2\nprint('old')");
+    stored.getFunction().setFiles(List.of(new FunctionFile(FunctionPackage.ENTRY_PATH, "# ontomato-python:2\nprint('old')")));
     when(actionDao.queryById("a1")).thenReturn(new Object[] {stored, "f-a1"});
     when(functionDao.queryById("f-a1")).thenReturn(stored.getFunction());
     Action submitted = action("a1", Action.ORIGIN_USER, Action.STATUS_PENDING_REVIEW);
-    submitted.getFunction().setCode("# ontomato-python:2\nprint('new')");
+    submitted.getFunction().setFiles(List.of(new FunctionFile(FunctionPackage.ENTRY_PATH, "# ontomato-python:2\nprint('new')")));
 
     OwnerFieldRefusal error = assertThrows(OwnerFieldRefusal.class,
         () -> service.save(submitted, null, new io.ontomato.dataengine.service.agent.OntologyAgentStore.Owner("author", "domain-a"), "en"));
 
     assertEquals("ACTION_PUBLISHED_FROZEN", error.code());
     assertEquals("Action.publishedIsFrozen", error.getMessage());
-    assertEquals("/function/code", error.errors().get(0).get("field").asText());
+    assertEquals("/function/files", error.errors().get(0).get("field").asText());
     assertEquals("invalid_object", error.errors().get(0).get("code").asText());
     JSONObject envelope = new JSONObject();
     error.writeTo(envelope);
@@ -122,7 +225,7 @@ class ActionRefusalTest {
     assertEquals("ACTION_PUBLISHED_FROZEN", envelope.getString("code"));
     @SuppressWarnings("unchecked")
     List<ObjectNode> envelopeErrors = (List<ObjectNode>) envelope.get("errors");
-    assertEquals("/function/code", envelopeErrors.get(0).get("field").asText());
+    assertEquals("/function/files", envelopeErrors.get(0).get("field").asText());
   }
 
   @Test
@@ -197,7 +300,7 @@ class ActionRefusalTest {
     function.setOrigin(Function.ORIGIN_USER);
     function.setOperation(Function.OPERATION_WRITE);
     function.setDomainId("domain-a");
-    function.setCode(CODE);
+    function.setFiles(List.of(new FunctionFile(FunctionPackage.ENTRY_PATH, CODE)));
     function.setParameters(new ArrayList<>());
     ReturnDef returnDef = new ReturnDef();
     returnDef.setIsVoid(true);

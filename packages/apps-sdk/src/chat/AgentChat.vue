@@ -9,6 +9,7 @@ import {
   type AgentArtifactTarget,
   type AgentHostAgent,
   type AgentRunComplete,
+  type ArtifactActionsSlotScope,
   type ArtifactLinkSlotScope,
   type ArtifactRendererOverride,
   type ArtifactSlotScope,
@@ -29,15 +30,23 @@ import { panelRecordListSchema } from "@ontomato/contracts/panel-read-values";
 import { useShellLabels } from "@ontomato/workbench-ui/composables/useShellLabels";
 import { panelContextKey } from "../panel/context";
 import { observePanelInvocation, type PanelWriteResult } from "../panel/instance";
-import { panelMemberKey, useMemberData, useMemberOutput, useMemberParam } from "../panel/member";
+import { panelMemberKey, useMemberData, useMemberOutput, useMemberParam, useMemberRead } from "../panel/member";
 import { memberReadError, usePanelAgentConversation } from "./usePanelAgentConversation";
+
+import { agentSessionRunArtifactsShape } from "@ontomato/contracts/agent-session-read-values";
+import AgentResultActions from "./AgentResultActions.vue";
+import { replyResultPaths } from "./result-actions";
 
 const props = withDefaults(
   defineProps<{
     /** Show the built-in header bar (session/agent title, header actions and New chat action). */
     showHeader?: boolean;
+    /** Offer dashboard, PPT and PDF actions for reply result files. */
+    resultActions?: boolean;
     /** Optional panel message key (`content.messages`) overriding the input placeholder. */
     placeholderKey?: string;
+    /** Direct input placeholder; takes precedence over `placeholderKey`. */
+    placeholder?: string;
     /** Active conversation session ID; bind via `state: { sessionId: "..." }` to persist or deep-link a session. */
     sessionId?: string | null;
     /** When supplied, the session address must belong to this application before opening. */
@@ -69,6 +78,7 @@ const props = withDefaults(
   }>(),
   {
     showHeader: true,
+    resultActions: false,
     collapsed: false,
     placeholderKey: undefined,
     sessionId: null,
@@ -132,7 +142,7 @@ defineSlots<{
   /** Custom inline artifact body renderer with fallback component and props. */
   artifact?(scope: ArtifactSlotScope): unknown;
   /** Custom actions rendered in inline artifact headers. */
-  "artifact-actions"?(scope: { artifact: RuntimeArtifact; title: string; caption?: string }): unknown;
+  "artifact-actions"?(scope: ArtifactActionsSlotScope): unknown;
 }>();
 
 
@@ -141,6 +151,7 @@ const panel = inject(panelContextKey, null);
 const member = inject(panelMemberKey, null)?.();
 const chatHost = usePanelChatHost();
 const defaultLabels = useShellLabels();
+const hostArtifactActions = computed(() => chatHost?.artifactActions ?? null);
 const serve = inject(servePageComposerKey, null);
 const currentArtifact = shallowRef<AgentArtifactTarget | null>(props.artifact);
 const artifactPort = chatHost?.artifacts;
@@ -149,6 +160,19 @@ const activeFeedback = computed(() => props.feedback ?? chatHost?.feedback);
 const hasReads = member && ["candidates", "history", "reply", "taskSnapshot", "taskProcess", "runArtifacts"]
   .every(name => Object.hasOwn(member.projection.data, name));
 const candidateData = hasReads ? useMemberData("candidates") : null;
+const resultArtifactRead = hasReads ? useMemberRead("runArtifacts") : null;
+async function readResultArtifacts(runId: string, text: string, sessionId: string): Promise<RuntimeArtifact[]> {
+  if (artifactPort) {
+    const resolved = await Promise.allSettled(replyResultPaths(text)
+      .map(path => artifactPort.resolveArtifact(sessionId, runId, path)));
+    return resolved.flatMap(result => result.status === "fulfilled" && result.value ? [result.value] : []);
+  }
+  if (!resultArtifactRead) return [];
+  const result = await resultArtifactRead({ runId });
+  if (result.status !== "ready") throw new Error(memberReadError(result, effectiveLabels.value.loadFailed));
+  return agentSessionRunArtifactsShape.schema.parse(result.value);
+}
+
 const draftBinding = member && (Object.hasOwn(member.projection.inputs, "draft") || Object.hasOwn(member.projection.outputs, "draft"))
   ? useMemberParam("draft")
   : null;
@@ -359,7 +383,7 @@ function translated(key: string | undefined) {
 
 const effectiveLabels = computed<ShellLabels>(() => {
   const base = props.labels ?? defaultLabels.value;
-  return { ...base, placeholder: translated(props.placeholderKey) ?? base.placeholder };
+  return { ...base, placeholder: props.placeholder ?? translated(props.placeholderKey) ?? base.placeholder };
 });
 const greeting = computed(() => translated(props.greetingKey) ?? props.greeting);
 const description = computed(() => translated(props.descriptionKey) ?? props.description);
@@ -654,10 +678,20 @@ defineExpose({
           <template v-if="$slots['conversation-empty']" #conversation-empty><slot name="conversation-empty" /></template>
           <template v-if="$slots.input" #input="scope"><slot name="input" v-bind="scope" /></template>
           <template v-if="$slots['composer-context']" #composer-context><slot name="composer-context" /></template>
-          <template v-if="$slots['message-actions']" #message-actions="scope"><slot name="message-actions" v-bind="scope" /></template>
+          <template v-if="resultActions || $slots['message-actions']" #message-actions="scope">
+            <AgentResultActions v-if="resultActions && scope.sessionId === currentSessionId" :scope="scope"
+              :artifacts="model?.artifacts ?? []" :busy="innerBusy" :load-artifacts="readResultArtifacts"
+              :pdf-operation="Boolean(member?.projection.operations?.downloadReportPdf)"
+              :dashboard-operation="Boolean(member?.projection.operations?.createReportDashboard)"
+              :request="requestArtifactAction" />
+            <slot name="message-actions" v-bind="scope" />
+          </template>
           <template v-if="$slots['artifact-link']" #artifact-link="scope"><slot name="artifact-link" v-bind="scope" /></template>
           <template v-if="$slots.artifact" #artifact="scope"><slot name="artifact" v-bind="scope" /></template>
-          <template v-if="$slots['artifact-actions']" #artifact-actions="scope"><slot name="artifact-actions" v-bind="scope" /></template>
+          <template v-if="$slots['artifact-actions'] || hostArtifactActions" #artifact-actions="scope">
+            <slot v-if="$slots['artifact-actions']" name="artifact-actions" v-bind="scope" />
+            <component v-else :is="hostArtifactActions" v-bind="scope" />
+          </template>
         </ShellAgentChat>
       </div>
     </template>

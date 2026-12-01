@@ -115,11 +115,8 @@ describe("metric reference planning output boundary", () => {
 
   it("allows a package to generate a separate single-row summary and declares chart purpose to settlement", async () => {
     const mutable: DashboardDatasetInput = { ...dataset, recipe: {
-      kind: "package", parameters: {}, columnLabels: { category: "Category", amount: "Amount" },
-      package: { manifest: {
-        schema: "ontomato.query-package.v1", entry: { kind: "dsl", query: "main" }, queries: { main: "query.json" },
-        modules: [], parameterDefs: [], parameterBindings: [], computation: null,
-      }, files: [{ path: "query.json", content: "{}" }] },
+      kind: "files", parameters: {}, columnLabels: { category: "Category", amount: "Amount" },
+      files: [{ path: "query.json", content: '{"answer":{"steps":[{}]}}' }],
     } };
     const api = client();
     api.execute.mockResolvedValueOnce(output).mockResolvedValueOnce({ ...output, rows: [{ category: "Total", amount: 7 }] });

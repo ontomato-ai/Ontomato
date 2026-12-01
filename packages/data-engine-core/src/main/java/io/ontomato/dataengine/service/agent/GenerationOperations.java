@@ -6,6 +6,7 @@ import com.alibaba.fastjson2.*;
 import io.ontomato.dataengine.bean.PythonExecuteResult;
 import io.ontomato.dataengine.bean.action.Action;
 import io.ontomato.dataengine.bean.function.Function;
+import io.ontomato.dataengine.bean.function.FunctionFile;
 import io.ontomato.dataengine.bean.function.Parameter;
 import io.ontomato.dataengine.service.*;
 import io.ontomato.dataengine.util.*;
@@ -22,6 +23,11 @@ import org.springframework.stereotype.Service;
 public class GenerationOperations {
   @org.springframework.beans.factory.annotation.Autowired @Lazy
   private OntologyQueryService ontology;
+  @org.springframework.beans.factory.annotation.Autowired @Lazy
+  private FunctionCodeExplanationService explanations;
+  @org.springframework.beans.factory.annotation.Autowired
+  private ExecutedQueryTracker executedQueries;
+
   private final OntologyAgentStore store;
   private final io.ontomato.dataengine.dao.JSONRuleDao schemas;
   private final DataSandboxService sandboxService;
@@ -111,6 +117,22 @@ public class GenerationOperations {
 
   public String source(String run, Owner owner) {
     return store.transaction(() -> gate(run, owner).getString("source"));
+  }
+
+  public JSONObject source(String run, Owner owner, String file) {
+    String source = source(run, owner);
+    if (source == null || !source.stripLeading().startsWith("[")) {
+      if (file != null) throw AgentHttpException.missing();
+      return JSONObject.of("source", source);
+    }
+    var files = FunctionPackage.parseFilesInput(JSON.parseArray(source));
+    var inventory = files.stream()
+        .map(entry -> JSONObject.of("path", entry.getPath(), "lines", FunctionPackage.countLines(entry.getContent())))
+        .toList();
+    if (file == null) return JSONObject.of("files", inventory, "file", null, "source", source);
+    var selected = FunctionPackage.findFile(files, file);
+    if (selected == null) throw AgentHttpException.missing();
+    return JSONObject.of("files", inventory, "file", file, "source", selected.getContent());
   }
 
   @SuppressWarnings("unchecked")
@@ -277,36 +299,102 @@ public class GenerationOperations {
 
   Receipt test(Window window, JSONObject body) throws Exception {
     var row = store.transaction(window.gate());
-    if (!window.kind().equals("action")) return testPackage(window, body);
-    String code = AgentJson.text(body, "code");
-    var defs = body.getJSONArray("parameterDefs");
-    boolean legacy = window.evidenceScope() == null;
+    return testFiles(window, row, body);
+  }
+
+  public static void validateExplainDraft(JSONObject input) {
+    AgentJson.fields(input, "operation", "files", "parameters", "parameterDefs", "columnLabels");
+    FunctionPackage.parseFilesInput(input.get("files"));
+    if (input.get("files") == null) throw AgentHttpException.invalid("files are required");
+    if (input.containsKey("operation") && !(input.get("operation") instanceof String))
+      throw AgentHttpException.invalid("operation must be a string");
+    if (input.containsKey("parameters") && input.containsKey("parameterDefs"))
+      throw AgentHttpException.invalid("Supply either parameters or parameterDefs");
+    for (String key : List.of("parameters", "parameterDefs"))
+      if (input.containsKey(key) && !(input.get(key) instanceof JSONArray))
+        throw AgentHttpException.invalid(key + " must be an array");
+    if (input.containsKey("columnLabels") && !(input.get("columnLabels") instanceof JSONObject))
+      throw AgentHttpException.invalid("columnLabels must be an object");
+  }
+
+  /** Validates the unified files business test request. */
+  public static void validateFileTest(String kind, JSONObject input) {
+    if (!Set.of("action", "metric", "metric-view").contains(kind)) throw AgentHttpException.missing();
+    AgentJson.fields(input, "files", "parameters", "parameterDefs", "columnLabels");
+    FunctionPackage.parseFilesInput(input.get("files"));
+    if (input.get("files") == null) throw AgentHttpException.invalid("files are required");
+    if (input.containsKey("parameters") && input.containsKey("parameterDefs"))
+      throw AgentHttpException.invalid("Supply either parameters or parameterDefs");
+    for (String key : List.of("parameters", "parameterDefs"))
+      if (input.containsKey(key) && !(input.get(key) instanceof JSONArray))
+        throw AgentHttpException.invalid(key + " must be an array");
+    if (input.containsKey("columnLabels") && !(input.get("columnLabels") instanceof JSONObject))
+      throw AgentHttpException.invalid("columnLabels must be an object");
+  }
+
+  private Receipt testFiles(Window window, JSONObject gate, JSONObject body) throws Exception {
+    validateFileTest(window.kind(), body);
+    String domain = window.owner().domainId();
     var function = new Function();
-    function.setParameters(legacy ? legacyActionParameters(window.owner().domainId(), defs)
-        : actionParameters(window.owner().domainId(), defs));
+    var defs = body.getJSONArray(body.containsKey("parameters") ? "parameters" : "parameterDefs");
+    function.setParameters(defs == null ? List.of() : actionParameters(domain, defs));
     var parameters = MetricViewBindings.values(function);
-    if (!legacy) MetricViewBindings.validateValues(function, parameters);
-    String digest = actionTrials.digest(window.owner().domainId(), code, null, function.getParameters());
+    MetricViewBindings.validateValues(function, parameters);
+    var files = FunctionPackage.accept(FunctionPackage.parseFilesInput(body.get("files")), function.getParameters(), "en");
+    boolean write = window.kind().equals("action");
+    String digest = write ? actionFileDigest(domain, files, function.getParameters())
+        : readFileDigest(files, function.getParameters(), parameters);
     String execution = UUID.randomUUID().toString();
     var access = window.access();
-    var authority = PythonAuthority.write(access.user().getId(), window.owner().domainId(), sandbox(row))
-        .withClasses(access.classNames()).withExecution(access.executionUserId(), window.owner().userId())
-        .withTarget(access.target()).withAuthorSandbox(sandbox(row));
-    String grant = startTest(window, execution, digest, authority);
-    var result = python.execute(
-        window.run(), code, 10, "en",
-        authority.forExecution(execution).withParent(new PythonAuthority.ParentGrant(grant, window.run(), access.expiresAt())),
-        parameters, Map.of());
-    result.setResult(result.getError() != null && !result.getError().isBlank() ? null : "{\"completed\":true}");
+    if (write) {
+      String sandboxId = sandbox(gate);
+      var authority = PythonAuthority.write(access.user().getId(), domain, sandboxId)
+          .withAuthorSandbox(sandboxId).withClasses(access.classNames()).withTarget(access.target())
+          .withExecution(access.executionUserId(), window.owner().userId()).forExecution(execution);
+      String token = startTest(window, execution, digest, authority);
+      var executionAuthority = authority.withParent(new PythonAuthority.ParentGrant(token, window.run(), access.expiresAt()));
+      var result = python.executeFiles(window.run(), files, 10, "en", executionAuthority, parameters);
+      result.setResult(result.getError() != null && !result.getError().isBlank() ? null : "{\"completed\":true}");
+      return finishTest(window, execution, digest, result);
+    }
+
+    var testAccess = access.withExecution(access.executionUserId(), window.owner().userId());
+    PythonExecuteResult result;
+    var started = new java.util.concurrent.atomic.AtomicBoolean();
+    try {
+      var run = FunctionPackageExecution.executeOneShot(
+          window.run(), files, parameters, body.getJSONObject("columnLabels"), testAccess, "en", 10,
+          ontology, python, executedQueries, explanations, execution, authority -> {
+            String token = startTest(window, execution, digest, authority);
+            started.set(true);
+            return new PythonAuthority.ParentGrant(token, window.run(), access.expiresAt());
+          });
+      result = run.execution();
+      result.setResult(AgentJson.json(JSONObject.of("answer", run.rows())));
+    } catch (Exception error) {
+      if (!started.get()) throw error;
+      SessionCancelledException.throwIfCancelled(error);
+      if (error instanceof InterruptedException) throw error;
+      result = new PythonExecuteResult();
+      result.setError(error instanceof PythonRows.InvalidResult || error instanceof IllegalArgumentException
+          ? error.getMessage() : ErrorText.programError(error, "en"));
+    }
     return finishTest(window, execution, digest, result);
   }
 
-  @SuppressWarnings("unchecked")
-  private List<Parameter> legacyActionParameters(String domainId, JSONArray defs) {
-    if (defs == null)
-      throw AgentHttpException.invalid("parameterDefs are required").localized("Authoring.parameterDefsRequired", Map.of());
-    var classes = (List<Map<String, Object>>) schemas.query(domainId).get("classDef");
-    return DBSchemaUtil.buildParameters(defs.toList(Map.class), classes);
+  private static String canonicalFilesDigestInput(List<FunctionFile> files) {
+    return FunctionPackage.hash(files);
+  }
+
+  String actionFileDigest(String domain, List<FunctionFile> files, List<Parameter> parameters) {
+    return actionTrials.digest(domain, canonicalFilesDigestInput(files), null, parameters);
+  }
+
+  public static String readFileDigest(List<FunctionFile> files, List<Parameter> parameters, JSONObject values) {
+    var inputs = parameters == null ? List.of() : parameters.stream().map(parameter -> JSONObject.of(
+        "name", parameter.getName(), "type", parameter.getType(), "value", values.get(parameter.getName()))).toList();
+    return AgentJson.hash(JSONObject.of("kind", "metric", "sourceDigest", FunctionPackage.hash(files),
+        "parameters", inputs));
   }
 
   @SuppressWarnings("unchecked")
@@ -322,11 +410,6 @@ public class GenerationOperations {
             .map(name -> DBSchemaUtil.normalizeClassName(name, classes)).distinct().sorted().toList());
     }
     return parameters;
-  }
-
-  String actionDigest(String domainId, String code, JSONArray defs) {
-    return actionTrials.digest(domainId, code, null,
-        defs == null || defs.isEmpty() ? List.of() : actionParameters(domainId, defs));
   }
 
   private String startTest(Window window, String execution, String digest, PythonAuthority authority) throws Exception {
@@ -358,39 +441,6 @@ public class GenerationOperations {
     });
   }
 
-  public static String packageTestDigest(String kind, JSONObject bundle) {
-    var executable = QueryPackage.copy(QueryPackage.validate(bundle));
-    var manifest = executable.getJSONObject("manifest");
-    manifest.put("parameterDefs", executedParameters(manifest.getJSONArray("parameterDefs")));
-    return AgentJson.hash(JSONObject.of("kind", kind, "package", executable));
-  }
-
-  private Receipt testPackage(Window window, JSONObject body) throws Exception {
-    if (!window.kind().equals("metric"))
-      throw AgentHttpException.invalid("This definition does not test query packages")
-          .localized("Authoring.queryPackageNotTested", Map.of());
-    var bundle = QueryPackage.accept(body.getJSONObject("queryPackage"));
-    var parameters = QueryPackage.parameters(bundle, null);
-    String digest = packageTestDigest(window.kind(), bundle), execution = UUID.randomUUID().toString();
-    var binding = window.access();
-    var authority = PythonAuthority.read(binding.user().getId(), window.owner().domainId())
-        .withExecution(binding.executionUserId(), binding.initiatorUserId())
-        .withClasses(binding.classNames()).withTarget(binding.target());
-    String token = startTest(window, execution, digest, authority);
-    var grant = grants.verify(token, window.run());
-    var access = new QueryAccessService.Access(binding.user(), binding.permission(), grant, token, binding.expiresAt(),
-        binding.classNames(), binding.target(), binding.executionUserId(), binding.initiatorUserId());
-    var labels = body.getJSONObject("columnLabels");
-    var result = window.evidenceScope() == null
-        ? QueryPackageExecution.execute(execution, bundle, parameters, labels, access, "en", 10, ontology, python)
-        : QueryPackageExecution.test(execution, bundle, parameters, labels, access, "en", 10, ontology, python);
-    var output = result.execution();
-    if (output.getError() == null || output.getError().isBlank()) {
-      output.setResult(JSON.toJSONString(JSONObject.of("answer", result.rows()), JSONWriter.Feature.WriteMapNullValue));
-    }
-    return finishTest(window, execution, digest, output);
-  }
-
   Receipt readTest(String run, String kind, String execution) {
     var row = store.one("SELECT execution_id,digest,result FROM ontology_generation_tests WHERE run_id=? AND kind=? AND execution_id=?",
         uuid(run), kind, uuid(execution));
@@ -419,20 +469,25 @@ public class GenerationOperations {
     return new Receipt(row.getString("execution_id"), row.getString("digest"), row.getJSONObject("result"));
   }
 
-  public void requirePackageTest(String run, String kind, JSONObject bundle) {
-    requireDigest(run, packageTestDigest(kind, bundle));
-  }
-
-  public void requireActionTest(String run, String domain, String code, JSONArray parameters) {
-    requireDigest(run, actionTrials.digest(domain, code, null, legacyActionParameters(domain, parameters)));
-  }
-
-  private void requireDigest(String run, String digest) {
+  public void requireFileTest(String run, String kind, String domain, List<FunctionFile> files, List<Parameter> parameters) {
+    List<FunctionFile> canonical = FunctionPackage.accept(files, parameters, "en");
+    String digest;
+    if ("action".equals(kind)) {
+      digest = actionFileDigest(domain, canonical, parameters);
+    } else if ("metric".equals(kind)) {
+      var function = new Function();
+      function.setParameters(parameters);
+      JSONObject values = MetricViewBindings.values(function);
+      digest = readFileDigest(canonical, parameters, values);
+    } else {
+      throw AgentHttpException.invalid("Unknown generation kind: " + kind);
+    }
     var tests =
         store.rows(
-            "SELECT result FROM ontology_generation_tests WHERE run_id=? AND digest=? ORDER BY"
+            "SELECT result FROM ontology_generation_tests WHERE run_id=? AND kind=? AND digest=? ORDER BY"
                 + " created_at DESC,execution_id DESC LIMIT 1",
             uuid(run),
+            kind,
             digest);
     requirePassed(tests.isEmpty() ? null : tests.getFirst().getJSONObject("result"));
   }

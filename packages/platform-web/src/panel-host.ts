@@ -283,13 +283,13 @@ export function platformPanelHost(
   feed?: PanelSessionFeed,
   /** Bundled content panel definition returned with the opening response, consumed once on initial mount. */
   initialPanel?: ProductPanelResponse | null,
-  chat?: Pick<PanelChatHost, "feedback" | "panelOperations" | "pageLinks" | "artifactRenderers">,
+  chat?: Pick<PanelChatHost, "feedback" | "panelOperations" | "pageLinks" | "artifactRenderers" | "artifactActions">,
   /** Registers the conversation composer serving this direct placement. */
   serveComposer?: ServePageComposer,
 ): PanelHostPort<Extract<PanelHostSource | DirectPanelHostSource, { kind: "registered" }>> {
   const panelChatHost = createPanelChatHost(applicationId, use.defaultAgent, {
     claimComposer, display, panelOperations: chat?.panelOperations,
-    pageLinks: chat?.pageLinks, artifactRenderers: chat?.artifactRenderers,
+    pageLinks: chat?.pageLinks, artifactRenderers: chat?.artifactRenderers, artifactActions: chat?.artifactActions,
   }, undefined, chat?.feedback);
   const shown: PanelUseRef = { applicationId, useId: use.id };
   const personalSource = { kind: "registered", ...shown } as const;
@@ -1233,7 +1233,7 @@ function warmTemplateCompiler() {
 export function createPanelChatHost(
   applicationId: string | undefined,
   defaultAgent?: ApplicationPanelUse["defaultAgent"],
-  options?: Pick<PanelChatHost, "claimComposer" | "display" | "panelOperations" | "pageLinks" | "artifactRenderers">,
+  options?: Pick<PanelChatHost, "claimComposer" | "display" | "panelOperations" | "pageLinks" | "artifactRenderers" | "artifactActions">,
   newClient: (applicationId?: string) => ReturnType<typeof createAssistantClient> = (applicationId) => createAssistantClient(undefined, { applicationId }),
   feedback: PanelChatHost["feedback"] | null = createAssistantFeedback(),
 ): PanelChatHost {
@@ -1247,6 +1247,7 @@ export function createPanelChatHost(
     panelOperations: options?.panelOperations,
     pageLinks: options?.pageLinks,
     artifactRenderers: options?.artifactRenderers,
+    artifactActions: options?.artifactActions,
   };
 }
 

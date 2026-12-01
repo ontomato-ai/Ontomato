@@ -31,7 +31,7 @@ const manifest = definePanel({ state: {}, members: { importer: { target: { proje
 const importSkill = {
   kind: "action", handlerRef: IMPORT_SKILL, label: "Import", effect: "write", target: { source: "none" }, inputSchema: {}, resultSchema: {},
   batch: false, inspectImpact: { handlerRef: `${IMPORT_SKILL}.inspect-impact` },
-  upload: { input: "file", accept: [{ mime: "application/zip", extension: ".zip" }], maxBytes: 20 * 1024 * 1024 },
+  uploads: [{ input: "/file", accept: [{ mime: "application/zip", extension: ".zip" }], maxBytes: 20 * 1024 * 1024 }],
 };
 const uploadId = "6d1b8a0e-3c2f-4a51-9e07-2b8c4d1f0a93";
 const staged = (file: File): PanelUploadReceipt => ({ uploadId, name: file.name, size: file.size, mime: "application/zip" });
@@ -55,7 +55,7 @@ function open(exists: boolean, unavailable?: { reason: string }, targeted = fals
   }) : manifest;
   const operation = targeted ? {
     ...importSkill, handlerRef: STAGE_SESSION_FILE, target: { source: "input", input: "session" },
-    upload: { ...importSkill.upload, accept: "any" },
+    uploads: [{ ...importSkill.uploads[0]!, accept: "any" }],
   } : importSkill;
   const uploads: File[] = [];
   const prepared: unknown[] = [];
@@ -79,7 +79,7 @@ function open(exists: boolean, unavailable?: { reason: string }, targeted = fals
         const preparation: PanelHumanOperationPreparation = {
           intentId: `5f0c1a2e-6a0b-4f8e-9a51-0c6f3e2b1d0${preparations.length}`, operationId, label: "Import",
           confirmation: overwrite
-            ? { kind: "impact", upload: { name: "alpha.zip", size: 2048, mime: "application/zip" }, impact: {
+            ? { kind: "impact", uploads: [{ name: "alpha.zip", size: 2048, mime: "application/zip" }], impact: {
               summary: "This replaces the existing skill alpha with the uploaded package.", total: 1,
               objects: [{ target: { objectType: SKILL, primaryKey: "alpha" }, label: "alpha" }],
             } }

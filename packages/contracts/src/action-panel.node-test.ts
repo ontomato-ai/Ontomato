@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { actionDefinitionSchema, actionExplanationSchema, type ActionCodeSegment } from "./action-panel";
+import { annotatedCodeSchema } from "./annotated-code";
 import { panelReadResultSchemas } from "./panel-operations";
-import { ACTION, platformObjectTypes } from "./platform-object-types";
+import { ACTION, FUNCTION, METRIC_VIEW, platformObjectTypes } from "./platform-object-types";
 
 const segment = (kind: string, extra: object = {}) => ({
   id: `s-${kind}`, kind, kindLabel: kind.toLowerCase(), title: kind, codeRange: { start: 1, end: 2 }, ...extra,
@@ -67,4 +68,55 @@ test("the action type declares its new-action form, definition and explanation r
   assert.deepEqual(reads.derivedParameters, { source: "object", parameterMode: "fixed", params: {}, result: "panelRecordList" });
   assert.deepEqual(reads.derivedConditions, { source: "object", parameterMode: "fixed", params: {}, result: "panelRecordList" });
   assert.deepEqual(reads.annotatedExplanation, { source: "object", parameterMode: "fixed", params: {}, result: "platform:Action/AnnotatedCode" });
+  assert.deepEqual(platformObjectTypes[FUNCTION].reads!.annotatedExplanation, {
+    source: "object", parameterMode: "fixed", params: {}, result: "platform:Action/AnnotatedCode",
+  });
+  assert.deepEqual(platformObjectTypes[METRIC_VIEW].reads!.annotatedExplanation, {
+    source: "object", parameterMode: "fixed", params: {}, result: "platform:Action/AnnotatedCode",
+  });
+});
+
+test("multi-file explanations and output column lineage validate on both actionExplanationSchema and annotatedCodeSchema", () => {
+  const outputColumns = [
+    {
+      key: "headcount",
+      label: "Headcount",
+      transform: "COUNT(DISTINCT person.id)",
+      sources: [
+        { className: "person", attrName: "id", use: "aggregate" as const },
+        { className: "org", attrName: "dept_sort_name", use: "group" as const },
+      ],
+    },
+  ];
+  const files = [
+    { path: "main.py", content: "# ontomato-python:2\nprint(1)", language: "python" },
+    { path: "query.json", content: "{\"answer\":{}}", language: "json" },
+  ];
+  const parsedExplanation = actionExplanationSchema.parse({
+    files,
+    codeSegments: [segment("QUERY", { file: "query.json" })],
+    outputColumns,
+  });
+  assert.equal(parsedExplanation.files?.length, 2);
+  assert.equal(parsedExplanation.codeSegments[0]?.file, "query.json");
+  assert.deepEqual(parsedExplanation.outputColumns, outputColumns);
+
+  const parsedAnnotated = annotatedCodeSchema.parse({
+    language: "python",
+    files,
+    segments: [{
+      id: "seg-1",
+      file: "query.json",
+      kind: "QUERY",
+      kindLabel: "Query",
+      title: "Read person count",
+      lineRange: { start: 1, end: 1 },
+    }],
+    outputColumns,
+  });
+  assert.deepEqual(parsedAnnotated.outputColumns, outputColumns);
+  assert.equal(annotatedCodeSchema.safeParse({
+    segments: [],
+    outputColumns: [{ key: "x", sources: [{ className: "person", attrName: "id", use: "unknown" }] }],
+  }).success, false);
 });

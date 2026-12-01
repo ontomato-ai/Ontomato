@@ -1,10 +1,12 @@
 import type { RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values";
 import type { PanelOwnerOperationDescriptor } from "@ontomato/contracts/panel-operations";
 import { hasPanelSecretInput, normalizePanelSecretPointer, panelInputPointer, panelSchemaSecretPaths, panelSecretPathsOverlap } from "@ontomato/contracts/panel-secrets";
+import { writePanelUploadInput, type PanelUploadDeclaration } from "@ontomato/contracts/panel-upload";
 import { cloneJsonValue, jsonValuesEqual } from "../panel/form-values";
+import { isBrowserFile, isPanelFileInput } from "../panel/operation-uploads";
 import { applyOperationInputInitialValues } from "./operation-prefill";
 
-export type OperationInputFieldKind = "text" | "password" | "textarea" | "select" | "number" | "integer" | "boolean";
+export type OperationInputFieldKind = "text" | "password" | "textarea" | "select" | "number" | "integer" | "boolean" | "file";
 
 export interface OperationInputOption {
   readonly value: RuntimeJsonValue;
@@ -21,6 +23,10 @@ export interface OperationInputField {
   readonly options?: readonly OperationInputOption[];
   readonly min?: number;
   readonly max?: number;
+  /** Declared upload constraints when `kind === "file"`. */
+  readonly upload?: PanelUploadDeclaration;
+  /** JSON Pointer within the operation input where this field writes when nested (e.g. `/files/doc`). */
+  readonly inputPointer?: string;
 }
 
 interface RawSchema {
@@ -139,21 +145,35 @@ export function actionValuesParamSchemas(
 }
 
 /**
- * Wraps projection-bound (typed JSON) and caller/dialog-provided inputs into the `{ values: Record<string, string> }`
+ * Wraps projection-bound (typed JSON) and caller/dialog-provided inputs into the `{ values: Record<string, unknown> }`
  * envelope required by customer Actions (`actions.execute`), serializing bound values according to each declared
- * parameter's text vs JSON schema so they match server-side `boundParams` materialization.
+ * parameter's text vs JSON schema while preserving browser `File` objects and `{ kind: "upload", uploadId }` references
+ * for `TYPE_FILE` parameters.
  */
 export function wrapActionOperationInput(
   inputSchema: Record<string, RuntimeJsonValue>,
   boundParams: Readonly<Record<string, unknown>>,
   providedParams: Readonly<Record<string, unknown>> = {},
-): { values: Record<string, string> } {
+): { values: Record<string, unknown> } {
   const declared = actionValuesParamSchemas(inputSchema);
   const isJsonParam = (key: string): boolean => declared?.[key]?.contentMediaType === "application/json";
-  const values: Record<string, string> = {};
+  const values: Record<string, unknown> = {};
 
-  for (const [key, raw] of Object.entries(providedParams)) {
+  const providedKeys = Object.keys(providedParams);
+  const providedEntries =
+    providedKeys.length === 1
+    && providedKeys[0] === "values"
+    && isObjectRecord(providedParams.values)
+    && !(declared && Object.hasOwn(declared, "values"))
+      ? (providedParams.values as Record<string, unknown>)
+      : providedParams;
+
+  for (const [key, raw] of Object.entries(providedEntries)) {
     if (raw === undefined || raw === null) continue;
+    if (isBrowserFile(raw) || isPanelFileInput(raw)) {
+      values[key] = raw;
+      continue;
+    }
     // Dialog inputs for `actions.execute` are already formatted strings (`type: "string"` in the envelope schema);
     // programmatic non-string extras are serialized according to the parameter schema.
     values[key] = typeof raw === "string"
@@ -169,7 +189,9 @@ export function wrapActionOperationInput(
   for (const [key, raw] of Object.entries(boundEntries)) {
     if (key === "values" && boundEntries === boundParams) continue;
     if (raw === undefined) continue;
-    values[key] = serializeActionParamValue(raw, isJsonParam(key));
+    values[key] = isBrowserFile(raw) || isPanelFileInput(raw)
+      ? raw
+      : serializeActionParamValue(raw, isJsonParam(key));
   }
 
   return { values };
@@ -193,9 +215,11 @@ export function operationInputFields(
   inputSchema: Record<string, RuntimeJsonValue>,
   excludeKeys: ReadonlySet<string> = new Set(),
   secretFields: readonly string[] = [],
+  uploads: readonly PanelUploadDeclaration[] = [],
 ): readonly OperationInputField[] {
   const enveloped = isActionValuesEnvelope(inputSchema);
   const declared = [...secretFields.map(normalizePanelSecretPointer), ...panelSchemaSecretPaths(inputSchema)];
+  const uploadsByPointer = new Map<string, PanelUploadDeclaration>(uploads.map(upload => [upload.input, upload]));
   const root = (enveloped
     ? ((inputSchema as RawSchema).properties as Record<string, unknown>).values
     : inputSchema) as RawSchema;
@@ -208,6 +232,46 @@ export function operationInputFields(
     if (excludeKeys.has(name) || !isObjectRecord(rawProperty)) continue;
     const schema = unwrapNullableSchema(rawProperty as RawSchema);
     const path = (enveloped ? "/values" : "") + panelInputPointer(name);
+    const directUpload = uploadsByPointer.get(path);
+    if (directUpload) {
+      fields.push({
+        name,
+        label: (typeof schema.title === "string" && schema.title.trim()) || name,
+        ...(typeof schema.description === "string" && schema.description.trim() ? { description: schema.description } : {}),
+        kind: "file",
+        required: required.has(name),
+        defaultValue: undefined,
+        upload: directUpload,
+      });
+      continue;
+    }
+    const nestedPrefix = `${path}/`;
+    const hasNestedUploads = !enveloped && uploads.some(upload => upload.input.startsWith(nestedPrefix));
+    if (hasNestedUploads && primaryType(schema.type) === "object" && isObjectRecord(schema.properties)) {
+      const nestedRequired = new Set(
+        Array.isArray(schema.required) ? schema.required.filter((item): item is string => typeof item === "string") : [],
+      );
+      for (const [childName, childRaw] of Object.entries(schema.properties)) {
+        if (!isObjectRecord(childRaw)) continue;
+        const childPath = path + panelInputPointer(childName);
+        const childUpload = uploadsByPointer.get(childPath);
+        if (!childUpload || excludeKeys.has(childName) || excludeKeys.has(childPath)) continue;
+        const childSchema = unwrapNullableSchema(childRaw as RawSchema);
+        fields.push({
+          name: childPath,
+          label: (typeof childSchema.title === "string" && childSchema.title.trim()) || childName,
+          ...(typeof childSchema.description === "string" && childSchema.description.trim()
+            ? { description: childSchema.description }
+            : {}),
+          kind: "file",
+          required: required.has(name) && nestedRequired.has(childName),
+          defaultValue: undefined,
+          upload: childUpload,
+          inputPointer: childPath,
+        });
+      }
+      continue;
+    }
     const secret = declared.some(pointer => panelSecretPathsOverlap(path, pointer));
     const { kind, options } = secret ? { kind: "password" as const, options: undefined } : resolveKind(schema);
     fields.push({
@@ -234,7 +298,9 @@ export function initialOperationInputDraft(
 ): OperationInputDraft {
   const draft: OperationInputDraft = {};
   for (const field of fields) {
-    if (field.kind === "boolean") {
+    if (field.kind === "file") {
+      draft[field.name] = null;
+    } else if (field.kind === "boolean") {
       draft[field.name] = typeof field.defaultValue === "boolean" ? field.defaultValue : false;
     } else if (field.kind === "number" || field.kind === "integer") {
       draft[field.name] = typeof field.defaultValue === "number" ? String(field.defaultValue) : "";
@@ -253,18 +319,30 @@ export type OperationInputValidationIssue =
   | { readonly kind: "integer"; readonly field: OperationInputField };
 
 /**
- * Validates the dialog draft against required and numeric/integer constraints and builds the JSON object
- * passed to `writeOperation` or `readOperation`.
+ * Validates the dialog draft against required and numeric/integer constraints and builds the input object
+ * passed to operation execution (which may contain browser `File` objects prior to shared upload staging).
  */
 export function buildOperationInput(
   fields: readonly OperationInputField[],
   draft: Readonly<OperationInputDraft>,
-): { ok: true; value: Record<string, RuntimeJsonValue> } | { ok: false; issues: readonly OperationInputValidationIssue[] } {
+): { ok: true; value: Record<string, unknown> } | { ok: false; issues: readonly OperationInputValidationIssue[] } {
   const issues: OperationInputValidationIssue[] = [];
-  const value: Record<string, RuntimeJsonValue> = {};
+  let value: Record<string, unknown> = {};
 
   for (const field of fields) {
     const raw = draft[field.name];
+    if (field.kind === "file") {
+      if (isBrowserFile(raw) || isPanelFileInput(raw)) {
+        if (field.inputPointer) {
+          value = writePanelUploadInput(value, field.inputPointer, raw);
+        } else {
+          value[field.name] = raw;
+        }
+      } else if (field.required) {
+        issues.push({ kind: "required", field });
+      }
+      continue;
+    }
     if (field.kind === "boolean") {
       value[field.name] = Boolean(raw);
       continue;

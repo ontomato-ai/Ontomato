@@ -41,12 +41,14 @@ export {
   panelRecordLocalizedFieldValueSchema, type PanelRecordLocalizedFieldValue,
   panelRecordReferenceFieldValueSchema, type PanelRecordReferenceFieldValue,
   panelRecordChildReferenceFieldValueSchema, type PanelRecordChildReferenceFieldValue,
-  panelRecordJsonFieldValueSchema, type PanelRecordJsonFieldValue, panelRecordTagFieldValueSchema,
+  panelRecordJsonFieldValueSchema, type PanelRecordJsonFieldValue, panelRecordFileSchema, type PanelRecordFile,
+  panelRecordFilesFieldValueSchema, type PanelRecordFilesFieldValue, panelRecordTagFieldValueSchema,
   type PanelRecordTagFieldValue, panelRecordFieldArrayItemSchema, type PanelRecordFieldArrayItem,
   panelRecordFieldValueSchema, type PanelRecordFieldValue, panelRecordSchema, type PanelRecord,
   panelRecordListSchema, panelRecordQuerySchema, type PanelRecordQuery, panelGroupCountsSchema,
   type PanelGroupCounts, panelRelationNeighborsSchema, type PanelRelationNeighbors, panelOptionSchema,
-  type PanelOption, panelOptionListSchema, type PanelOptionList, type PanelFormObjectControl,
+  type PanelOption, panelOptionListSchema, type PanelOptionList, panelLogLevelSchema, type PanelLogLevel,
+  panelLogEntrySchema, type PanelLogEntry, type PanelFormObjectControl,
   type PanelFormField, panelFormFieldSchema, panelFormSectionSchema, type PanelFormSection,
   panelFormRevisionSchema, type PanelFormRevision, panelFormDescriptionSchema, type PanelFormDescription,
   panelFormRequestSchema, type PanelFormRequest, panelOperationTargetTypesSchema,
@@ -705,6 +707,13 @@ export function panelRecordFieldText(
       .map(item => panelRecordFieldText(item, locale, fallbackLocale))
       .filter(part => part.length > 0)
       .join(", ");
+  }
+  if (value.kind === "files") {
+    const names = value.files.map(file => file.name?.trim() ?? "").filter(name => name.length > 0);
+    if (names.length === value.files.length) return names.join(", ");
+    if (names.length > 0) return names.join(", ");
+    const language = (locale ?? fallbackLocale ?? "").toLowerCase();
+    return language.startsWith("zh") ? `${value.files.length} 份文档` : `${value.files.length} ${value.files.length === 1 ? "document" : "documents"}`;
   }
   if (value.kind === "reference" || value.kind === "child-reference") return value.label || value.primaryKey;
   if (value.kind === "tag") return value.label;

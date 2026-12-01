@@ -21,6 +21,10 @@ public final class ActionForm {
           "Save accepts only PENDING_REVIEW. Change publication status through /action/setStatus.");
   }
 
+  public static boolean isStoredStatus(String status) {
+    return status != null && STATUSES.contains(status);
+  }
+
   public static JSONObject defaultValues() {
     return JSONObject.of(
         "name", "",
@@ -35,7 +39,7 @@ public final class ActionForm {
                 "operation", Function.OPERATION_WRITE,
                 "parameters", new JSONArray(),
                 "returnDef", JSONObject.of("isVoid", true, "classNames", new JSONArray()),
-                "code", "",
+                "files", JSONArray.of(JSONObject.of("path", FunctionPackage.ENTRY_PATH, "content", "")),
                 "logic", ""));
   }
 
@@ -102,7 +106,7 @@ public final class ActionForm {
             "/function/parameters",
             text(langService, lang, "PanelForm.parameters"),
             PanelFormFields.objectArray(
-                FunctionForm.parameterFields(lang, langService, readOnlyReason),
+                FunctionForm.parameterFields(lang, langService, readOnlyReason, true),
                 FunctionForm.defaultParameter(),
                 null,
                 "inline"),
@@ -136,11 +140,11 @@ public final class ActionForm {
             false));
     fields.add(
         PanelFormFields.field(
-            "/function/code",
-            text(langService, lang, "PanelForm.code"),
-            PanelFormFields.code("python"),
-            PanelFormFields.schema("string"),
-            false,
+            "/function/files",
+            text(langService, lang, "PanelForm.files"),
+            PanelFormFields.codeFiles(),
+            PanelFormFields.arraySchema(PanelFormFields.schema("object")),
+            true,
             codeReason != null,
             codeReason,
             null,
@@ -154,7 +158,7 @@ public final class ActionForm {
     errors.requiredString(values, "name", "/name");
     errors.optionalString(values, "description", "/description");
     Object status = values.get("status");
-    if (status != null && !(status instanceof String text && STATUSES.contains(text)))
+    if (status != null && !(status instanceof String text && isStoredStatus(text)))
       errors.invalidOption("/status", "expected PENDING_REVIEW, PUBLISHED or UNUSED");
     JSONObject target = errors.objectField(values, "target", "/target");
     if (target != null) {
@@ -168,7 +172,8 @@ public final class ActionForm {
       JSONObject returnDef = errors.objectField(function, "returnDef", "/function/returnDef");
       if (returnDef != null)
         errors.stringArray(returnDef, "classNames", "/function/returnDef/classNames");
-      FunctionForm.checkParameters(function.get("parameters"), errors, "/function");
+      FunctionForm.checkFiles(function.get("files"), errors, "/function");
+      FunctionForm.checkParameters(function.get("parameters"), errors, "/function", true);
     }
     if (!errors.isEmpty()) return errors.list();
     try {

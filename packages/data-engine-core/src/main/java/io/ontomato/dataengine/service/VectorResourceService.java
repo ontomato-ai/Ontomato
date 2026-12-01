@@ -18,8 +18,8 @@ public interface VectorResourceService {
 	 * Save the vector resource and attach it to the business object's vector attribute.
 	 *
 	 * <p>In addition to {@link #save} (write the file + vector table), this reads the object's
-	 * current vector attribute, appends a new {@code {"path":...,"text":...}} entry (deduplicated
-	 * by path) and writes it back via {@code updateObjects}.</p>
+	 * current vector attribute, appends a new {@code {"path":...,"text":...,"name":...}} entry (omitting
+	 * {@code name} when absent and deduplicated by path) and writes it back via {@code updateObjects}.</p>
 	 */
 	public VectorResource saveAndAttach(VectorResource vectorResource, InputStream is, String suffix, String domainId);
 
@@ -40,5 +40,8 @@ public interface VectorResourceService {
 	public void deleteAndDetach(String className, String attrName, String objectId, String path, String domainId);
 
 	public File getFile(String indexName, String fileName);
+
+	/** Original filename recorded for a resource file, or {@code null} when absent. */
+	public String storedFileName(String indexName, String fileName);
 	
 }

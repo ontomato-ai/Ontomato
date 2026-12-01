@@ -165,6 +165,10 @@ public class VectorResourceServiceImpl implements VectorResourceService {
 				JSONObject newItem = new JSONObject();
 				newItem.put("path", saved.getPath());
 				newItem.put("text", originalText);
+				String originalName = VectorResource.normalizeName(saved.getName());
+				if (originalName != null) {
+					newItem.put("name", originalName);
+				}
 				updated.add(newItem);
 			}
 			writeObjectVectorAttr(adapter, classDef, saved.getAttrName(), saved.getObjectId(), updated);
@@ -243,6 +247,11 @@ public class VectorResourceServiceImpl implements VectorResourceService {
 	@Override
 	public File getFile(String indexName, String fileName) {
 		return vectorResourceDao.getFile(indexName, fileName);
+	}
+
+	@Override
+	public String storedFileName(String indexName, String fileName) {
+		return vectorResourceDao.storedFileName(indexName, fileName);
 	}
 
 }

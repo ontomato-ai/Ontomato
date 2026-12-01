@@ -3,7 +3,10 @@ import { computed, nextTick, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import type {
   AnnotatedCode,
+  AnnotatedCodeColumnSourceUse,
+  AnnotatedCodeFile,
   AnnotatedCodeLineRange,
+  AnnotatedCodeOutputColumn,
   AnnotatedCodeSegment,
   AnnotatedCodeSummarySection,
   AnnotatedCodeTone,
@@ -98,6 +101,7 @@ const member = useMember();
 const contentData = useMemberData("content");
 
 const currentCodeParam = useMemberParam("currentCode");
+const currentFilesParam = useMemberParam("currentFiles");
 const activeSegmentParam = useMemberParam("activeSegmentId");
 const languageParam = useMemberParam("language");
 
@@ -128,12 +132,77 @@ const annotated = computed<AnnotatedCode | null>(() =>
   contentData.value.status === "ready" ? (contentData.value.value as unknown as AnnotatedCode | null) : null,
 );
 
+const ENTRY_FILE_PATH = "main.py";
+
+function inferLanguageFromPath(path: string | undefined): string | null {
+  if (!path) return null;
+  const lower = path.toLowerCase();
+  if (lower.endsWith(".py")) return "python";
+  if (lower.endsWith(".json")) return "json";
+  if (lower.endsWith(".sql")) return "sql";
+  if (lower.endsWith(".ts") || lower.endsWith(".tsx")) return "typescript";
+  if (lower.endsWith(".js") || lower.endsWith(".mjs")) return "javascript";
+  return null;
+}
+
+function normalizeComparableFiles(raw: unknown): readonly { path: string; content: string }[] | null {
+  if (!Array.isArray(raw)) return null;
+  const items: { path: string; content: string }[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) return null;
+    const path = (entry as Record<string, unknown>).path;
+    const content = (entry as Record<string, unknown>).content;
+    if (typeof path !== "string" || typeof content !== "string") return null;
+    items.push({ path, content });
+  }
+  return items.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+}
+
+const resolvedFiles = computed<readonly AnnotatedCodeFile[]>(() => {
+  const value = annotated.value;
+  if (!value) return [];
+  if (Array.isArray(value.files) && value.files.length > 0) {
+    const entry = value.files.find((file) => file.path === ENTRY_FILE_PATH);
+    const rest = value.files.filter((file) => file.path !== ENTRY_FILE_PATH);
+    return entry ? [entry, ...rest] : value.files;
+  }
+  if (typeof value.code === "string" && value.code.length > 0) {
+    return [{ path: ENTRY_FILE_PATH, content: value.code }];
+  }
+  return [];
+});
+
+const isMultiFile = computed(() => resolvedFiles.value.length > 1);
+const defaultFilePath = computed(() => resolvedFiles.value[0]?.path ?? ENTRY_FILE_PATH);
+const selectedFilePath = ref<string>("");
+
+watch(
+  resolvedFiles,
+  (files) => {
+    if (files.length === 0) {
+      selectedFilePath.value = "";
+      return;
+    }
+    if (!files.some((file) => file.path === selectedFilePath.value)) {
+      selectedFilePath.value = files[0]!.path;
+    }
+  },
+  { immediate: true },
+);
+
+const activeFile = computed<AnnotatedCodeFile | null>(
+  () => resolvedFiles.value.find((file) => file.path === selectedFilePath.value) ?? resolvedFiles.value[0] ?? null,
+);
+
+const outputColumns = computed<readonly AnnotatedCodeOutputColumn[]>(() => annotated.value?.outputColumns ?? []);
+
 const hasContent = computed(() => {
   const value = annotated.value;
   if (!value) return false;
-  const hasCode = typeof value.code === "string" && value.code.length > 0;
+  const hasCode = resolvedFiles.value.some((file) => file.content.length > 0);
   const hasSegments = Array.isArray(value.segments) && value.segments.length > 0;
-  return hasCode || hasSegments;
+  const hasOutputColumns = outputColumns.value.length > 0;
+  return hasCode || hasSegments || hasOutputColumns;
 });
 
 const displayState = computed<DataStateResult<AnnotatedCode>>(() => {
@@ -152,9 +221,29 @@ const resolvedCurrentCode = computed<string | null>(() => {
   return null;
 });
 
+const resolvedCurrentFiles = computed<readonly { path: string; content: string }[] | null>(() => {
+  const fromInput = normalizeComparableFiles(member.inputs.value.currentFiles);
+  if (fromInput) return fromInput;
+  return normalizeComparableFiles(currentFilesParam.value.value);
+});
+
 const isStale = computed(() => {
+  const currentFiles = resolvedCurrentFiles.value;
+  if (currentFiles && resolvedFiles.value.length > 0) {
+    const savedFiles = normalizeComparableFiles(resolvedFiles.value);
+    if (!savedFiles || currentFiles.length !== savedFiles.length) return true;
+    for (let index = 0; index < currentFiles.length; index++) {
+      if (
+        currentFiles[index]!.path !== savedFiles[index]!.path
+        || currentFiles[index]!.content !== savedFiles[index]!.content
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
   const currentCode = resolvedCurrentCode.value;
-  const savedCode = annotated.value?.code;
+  const savedCode = annotated.value?.code ?? (resolvedFiles.value.length === 1 ? resolvedFiles.value[0]!.content : undefined);
   return typeof currentCode === "string" && typeof savedCode === "string" && currentCode !== savedCode;
 });
 
@@ -177,10 +266,20 @@ const resolvedLanguage = computed<string | null>(() => {
   return null;
 });
 
-const normalizedLanguage = computed(() => normalizeCodeLanguage(resolvedLanguage.value));
+const hasExplicitFiles = computed(() => Array.isArray(annotated.value?.files) && annotated.value!.files!.length > 0);
+
+const activeFileLanguage = computed<string | null>(() => {
+  const file = activeFile.value;
+  if (isMultiFile.value && file) {
+    return file.language ?? inferLanguageFromPath(file.path) ?? resolvedLanguage.value;
+  }
+  return resolvedLanguage.value ?? file?.language ?? (hasExplicitFiles.value ? inferLanguageFromPath(file?.path) : null);
+});
+
+const normalizedLanguage = computed(() => normalizeCodeLanguage(activeFileLanguage.value));
 
 const codeLines = computed<readonly CodeLine[]>(() => {
-  const raw = annotated.value?.code;
+  const raw = activeFile.value?.content;
   if (typeof raw !== "string" || raw.length === 0) return [];
   const rawLines = raw.split(/\r?\n/u);
   const highlighted = highlightCodeLines(rawLines, normalizedLanguage.value);
@@ -209,6 +308,38 @@ const flatSegments = computed<readonly FlattenedSegment[]>(() => flattenSegments
 const showEmptySegments = computed(
   () => codeLines.value.length > 0 && flatSegments.value.length === 0 && resolvedEmptyText.value.length > 0,
 );
+
+function segmentFileOf(segment: AnnotatedCodeSegment): string {
+  return segment.file && segment.file.length > 0 ? segment.file : defaultFilePath.value;
+}
+
+const segmentCountsByFile = computed<ReadonlyMap<string, number>>(() => {
+  const counts = new Map<string, number>();
+  for (const { segment } of flatSegments.value) {
+    const file = segmentFileOf(segment);
+    counts.set(file, (counts.get(file) ?? 0) + 1);
+  }
+  return counts;
+});
+
+function switchToSegmentFile(segment: AnnotatedCodeSegment) {
+  if (!isMultiFile.value) return;
+  const targetFile = segmentFileOf(segment);
+  if (targetFile && selectedFilePath.value !== targetFile && resolvedFiles.value.some((file) => file.path === targetFile)) {
+    selectedFilePath.value = targetFile;
+  }
+}
+
+function sourceUseLabel(use: AnnotatedCodeColumnSourceUse): string {
+  switch (use) {
+    case "group":
+      return t("platform.annotatedCodeUseGroup");
+    case "aggregate":
+      return t("platform.annotatedCodeUseAggregate");
+    default:
+      return t("platform.annotatedCodeUseDetail");
+  }
+}
 
 function toneForSegment(segment: AnnotatedCodeSegment): AnnotatedCodeTone {
   if (segment.tone) return segment.tone;
@@ -300,6 +431,7 @@ watch(
     const local = pendingLocalScroll;
     pendingLocalScroll = null;
     if (!segment) return;
+    switchToSegmentFile(segment);
     const targets: ScrollTargets = local && local.id === segment.id ? local.targets : "both";
     scrollSegmentIntoView(segment, targets);
   },
@@ -311,8 +443,11 @@ useMemberOutput("activeSegmentId", () => activeSegmentId.value);
 useMemberOutput("selectedRef", () => selectedRef.value);
 
 function isLineHit(lineNumber: number): boolean {
-  const range = activeRange.value;
-  return range !== null && lineNumber >= range.start && lineNumber <= range.end;
+  const segment = activeSegment.value;
+  if (!segment) return false;
+  if (isMultiFile.value && segmentFileOf(segment) !== activeFile.value?.path) return false;
+  const range = segment.lineRange;
+  return lineNumber >= range.start && lineNumber <= range.end;
 }
 
 function isSegmentOpen(segmentId: string): boolean {
@@ -352,7 +487,9 @@ function scrollContainerToElement(container: HTMLElement | null, target: Element
 
 function pickLine(lineNumber: number) {
   let best: FlattenedSegment | null = null;
+  const currentFilePath = activeFile.value?.path;
   for (const entry of flatSegments.value) {
+    if (isMultiFile.value && currentFilePath && segmentFileOf(entry.segment) !== currentFilePath) continue;
     const { start, end } = entry.segment.lineRange;
     if (lineNumber < start || lineNumber > end) continue;
     if (!best) {
@@ -379,6 +516,7 @@ function pickLine(lineNumber: number) {
 
 function pickSegment(segment: AnnotatedCodeSegment) {
   const prevSegment = activeSegment.value;
+  switchToSegmentFile(segment);
   if (!setActiveSegment(segment.id)) return;
   const nextSegment = activeSegment.value;
   if (!nextSegment) return;
@@ -408,10 +546,11 @@ function selectRef(refKey: string) {
     <data-state :result="displayState" :labels="dataStateLabels">
       <div class="sdk-annotated-code-content">
         <div
+          v-if="resolvedFiles.length > 0 || flatSegments.length > 0 || showEmptySegments"
           class="sdk-annotated-code-body"
-          :class="{ 'is-single-pane': codeLines.length === 0 || (flatSegments.length === 0 && !showEmptySegments) }"
+          :class="{ 'is-single-pane': resolvedFiles.length === 0 || (flatSegments.length === 0 && !showEmptySegments) }"
         >
-          <div v-if="codeLines.length > 0" ref="codeBox" class="sdk-annotated-code-lines">
+          <div v-if="resolvedFiles.length > 0 && !isMultiFile" ref="codeBox" class="sdk-annotated-code-lines">
             <div
               v-for="line in codeLines"
               :key="line.number"
@@ -430,6 +569,54 @@ function selectRef(refKey: string) {
                 </template>
                 <template v-else>{{ line.text }}</template>
               </span>
+            </div>
+          </div>
+
+          <div v-else-if="isMultiFile" class="sdk-annotated-code-code-pane">
+            <div
+              class="sdk-annotated-code-file-tabs"
+              role="tablist"
+              :aria-label="t('platform.annotatedCodeFiles')"
+            >
+              <button
+                v-for="file in resolvedFiles"
+                :key="file.path"
+                type="button"
+                role="tab"
+                class="sdk-annotated-code-file-tab"
+                :data-file-tab="file.path"
+                :aria-selected="activeFile?.path === file.path"
+                @click="selectedFilePath = file.path"
+              >
+                <span class="sdk-annotated-code-file-tab-path">{{ file.path }}</span>
+                <span
+                  v-if="(segmentCountsByFile.get(file.path) ?? 0) > 0"
+                  class="sdk-annotated-code-file-tab-count"
+                >
+                  {{ segmentCountsByFile.get(file.path) }}
+                </span>
+              </button>
+            </div>
+            <div ref="codeBox" class="sdk-annotated-code-lines">
+              <div
+                v-for="line in codeLines"
+                :key="line.number"
+                class="sdk-annotated-code-line"
+                :data-line="line.number"
+                :data-hit="isLineHit(line.number)"
+                @click="pickLine(line.number)"
+              >
+                <span class="sdk-annotated-code-line-no" aria-hidden="true">{{ line.number }}</span>
+                <span class="sdk-annotated-code-line-text" :data-language="normalizedLanguage ?? undefined">
+                  <template v-if="line.tokens">
+                    <template v-for="(token, tokenIndex) in line.tokens" :key="tokenIndex">
+                      <span v-if="token.kind" class="sdk-code-tok" :data-tok="token.kind">{{ token.text }}</span>
+                      <template v-else>{{ token.text }}</template>
+                    </template>
+                  </template>
+                  <template v-else>{{ line.text }}</template>
+                </span>
+              </div>
             </div>
           </div>
 
@@ -471,6 +658,7 @@ function selectRef(refKey: string) {
                   <div class="sdk-annotated-code-seg-head">
                     <span class="sdk-annotated-code-seg-kind">{{ entry.segment.kindLabel }}</span>
                     <span class="sdk-annotated-code-seg-title">{{ entry.segment.title }}</span>
+                    <span v-if="isMultiFile" class="sdk-annotated-code-seg-file">{{ segmentFileOf(entry.segment) }}</span>
                     <span class="sdk-annotated-code-seg-range">{{ formatLineRange(entry.segment.lineRange) }}</span>
                     <button
                       v-if="entry.segment.details && entry.segment.details.length > 0"
@@ -516,6 +704,47 @@ function selectRef(refKey: string) {
                 </div>
               </div>
             </template>
+          </div>
+        </div>
+
+        <div v-if="outputColumns.length > 0" class="sdk-annotated-code-columns" data-output-columns>
+          <h3 class="sdk-annotated-code-columns-heading">{{ t("platform.annotatedCodeOutputColumns") }}</h3>
+          <div class="sdk-annotated-code-columns-table-wrap">
+            <table class="sdk-annotated-code-columns-table">
+              <thead>
+                <tr>
+                  <th scope="col">{{ t("platform.annotatedCodeColumnName") }}</th>
+                  <th scope="col">{{ t("platform.annotatedCodeColumnSources") }}</th>
+                  <th scope="col">{{ t("platform.annotatedCodeColumnTransform") }}</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="col in outputColumns" :key="col.key" :data-output-column="col.key">
+                  <td class="sdk-annotated-code-col-name">
+                    <span class="sdk-annotated-code-col-label">{{ col.label || col.key }}</span>
+                    <span v-if="col.label && col.label !== col.key" class="sdk-annotated-code-col-key">{{ col.key }}</span>
+                  </td>
+                  <td class="sdk-annotated-code-col-sources">
+                    <div v-if="col.sources.length > 0" class="sdk-annotated-code-source-list">
+                      <span
+                        v-for="(src, srcIndex) in col.sources"
+                        :key="`${col.key}-${src.className}-${src.attrName}-${src.use}-${srcIndex}`"
+                        class="sdk-annotated-code-source-chip"
+                        :data-use="src.use"
+                      >
+                        <span class="sdk-annotated-code-source-field">{{ src.className }}.{{ src.attrName }}</span>
+                        <span class="sdk-annotated-code-source-use">{{ sourceUseLabel(src.use) }}</span>
+                      </span>
+                    </div>
+                    <span v-else class="sdk-annotated-code-col-empty">—</span>
+                  </td>
+                  <td class="sdk-annotated-code-col-transform">
+                    <span v-if="col.transform" class="sdk-annotated-code-mono">{{ col.transform }}</span>
+                    <span v-else class="sdk-annotated-code-col-empty">—</span>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
           </div>
         </div>
 
@@ -616,6 +845,63 @@ function selectRef(refKey: string) {
   .sdk-annotated-code-body {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+.sdk-annotated-code-code-pane {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+  min-width: 0;
+  min-height: 0;
+}
+
+.sdk-annotated-code-code-pane .sdk-annotated-code-lines {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.sdk-annotated-code-file-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-xs);
+  min-width: 0;
+}
+
+.sdk-annotated-code-file-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px var(--spacing-sm);
+  border: 1px solid var(--ui-divider);
+  border-radius: var(--radius-xs);
+  background: var(--ui-fill-tertiary);
+  color: var(--sdk-text-color-regular);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: var(--leading-xs);
+  cursor: pointer;
+}
+
+.sdk-annotated-code-file-tab[aria-selected="true"] {
+  border-color: var(--sdk-color-primary);
+  background: var(--sdk-color-primary-light-9, var(--ui-fill-secondary));
+  color: var(--sdk-color-primary);
+  font-weight: var(--font-medium);
+}
+
+.sdk-annotated-code-file-tab-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: var(--radius-full);
+  background: var(--sdk-bg-color);
+  color: var(--sdk-text-color-secondary);
+  font-family: var(--font-sans, inherit);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
 }
 
 .sdk-annotated-code-lines {
@@ -884,6 +1170,16 @@ function selectRef(refKey: string) {
   overflow-wrap: anywhere;
 }
 
+.sdk-annotated-code-seg-file {
+  padding: 0 5px;
+  border: 1px solid var(--ui-divider);
+  border-radius: var(--radius-xs);
+  background: var(--ui-fill-tertiary);
+  color: var(--sdk-text-color-secondary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
 .sdk-annotated-code-seg-range {
   color: var(--sdk-text-color-secondary);
   font-variant-numeric: tabular-nums;
@@ -949,6 +1245,121 @@ function selectRef(refKey: string) {
 .sdk-annotated-code-ref:focus-visible {
   background: var(--sdk-color-primary-light-9, var(--ui-fill-secondary));
   text-decoration: underline;
+}
+
+.sdk-annotated-code-columns {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+  min-width: 0;
+}
+
+.sdk-annotated-code-columns-heading {
+  margin: 0;
+  color: var(--sdk-text-color-primary);
+  font-size: var(--text-sm);
+  font-weight: var(--font-semibold);
+  line-height: var(--leading-sm);
+}
+
+.sdk-annotated-code-columns-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--ui-divider);
+  border-radius: var(--radius-xs);
+  background: var(--sdk-bg-color);
+}
+
+.sdk-annotated-code-columns-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-xs);
+  line-height: var(--leading-sm);
+}
+
+.sdk-annotated-code-columns-table th,
+.sdk-annotated-code-columns-table td {
+  padding: var(--spacing-xs) var(--spacing-sm);
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--ui-divider);
+}
+
+.sdk-annotated-code-columns-table thead th {
+  background: var(--ui-fill-tertiary);
+  color: var(--sdk-text-color-secondary);
+  font-weight: var(--font-medium);
+  white-space: nowrap;
+}
+
+.sdk-annotated-code-columns-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.sdk-annotated-code-col-name {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  white-space: nowrap;
+}
+
+.sdk-annotated-code-col-label {
+  color: var(--sdk-text-color-primary);
+  font-weight: var(--font-medium);
+}
+
+.sdk-annotated-code-col-key {
+  color: var(--sdk-text-color-secondary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.sdk-annotated-code-source-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.sdk-annotated-code-source-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border: 1px solid var(--ui-divider);
+  border-radius: var(--radius-xs);
+  background: var(--ui-fill-tertiary);
+  white-space: nowrap;
+}
+
+.sdk-annotated-code-source-field {
+  color: var(--sdk-text-color-primary);
+  font-family: var(--font-mono);
+  white-space: nowrap;
+}
+
+.sdk-annotated-code-source-use {
+  padding: 0 4px;
+  border-radius: var(--radius-xs);
+  font-size: 11px;
+  font-weight: var(--font-medium);
+  color: var(--sdk-text-color-secondary);
+  background: var(--sdk-bg-color);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.sdk-annotated-code-source-chip[data-use="group"] .sdk-annotated-code-source-use {
+  color: var(--sdk-color-primary);
+  background: var(--sdk-color-primary-light-9, var(--ui-fill-secondary));
+}
+
+.sdk-annotated-code-source-chip[data-use="aggregate"] .sdk-annotated-code-source-use {
+  color: var(--sdk-color-success-text, var(--sdk-color-success));
+  background: var(--sdk-color-success-light-9, var(--ui-fill-secondary));
+}
+
+.sdk-annotated-code-col-empty {
+  color: var(--sdk-text-color-placeholder);
 }
 
 .sdk-annotated-code-summary {

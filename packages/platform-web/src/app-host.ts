@@ -145,10 +145,10 @@ function askPerson(label:string,confirmation:Exclude<PanelHumanOperationConfirma
     h('p',t('platform.confirmOperationTotal',{total})),
   ];
   const impact=(value:PanelOperationImpact)=>[h('p',value.summary),...names(value)];
-  // A staged file is named first, by its name and size, so the reader sees what the call hands its owner.
-  const file=confirmation.kind==='impact'&&confirmation.upload
-    ?[h('p',t('platform.confirmUploadFile',{name:confirmation.upload.name,size:panelUploadSize(confirmation.upload.size,locale.value)}))]:[];
-  const message=h('div',confirmation.kind==='impact'?[...file,...impact(confirmation.impact)]
+  // Staged files are named first, by name and size, so the reader sees what the call hands its owner.
+  const files=confirmation.kind==='impact'&&confirmation.uploads?.length
+    ?confirmation.uploads.map(upload=>h('p',t('platform.confirmUploadFile',{name:upload.name,size:panelUploadSize(upload.size,locale.value)}))):[];
+  const message=h('div',confirmation.kind==='impact'?[...files,...impact(confirmation.impact)]
     :[...names(confirmation.targets),...(confirmation.skippedSummary?[h('p',confirmation.skippedSummary)]:[]),...(confirmation.impact?impact(confirmation.impact):[])]);
   return confirmDanger(message,label,{
     confirmButtonText:label,
@@ -183,7 +183,7 @@ export function installAppHost(options: {
   credential: AppHostCredential | null;
   preferences: PlatformPreferences;
   router: Router;
-  onAuthFailure(status: 401 | 402): void;
+  onAuthFailure(status: 401): void;
 }) {
   const { preferences } = options;
   hostRouter = options.router;

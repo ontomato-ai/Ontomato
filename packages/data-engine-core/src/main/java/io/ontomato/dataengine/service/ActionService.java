@@ -9,8 +9,6 @@ import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
 import io.ontomato.dataengine.bean.PythonExecuteResult;
 import io.ontomato.dataengine.bean.action.Action;
-import io.ontomato.dataengine.bean.action.BusinessMeaning;
-import io.ontomato.dataengine.bean.function.Parameter;
 import io.ontomato.dataengine.core.bean.User;
 import io.ontomato.dataengine.service.sys.bean.permission.UserDataPermission;
 
@@ -33,6 +31,17 @@ public interface ActionService {
             int timeoutMinutes, ExecutionTarget target,
             io.ontomato.dataengine.service.authorization.AuthorizationService.ActionPath path,
             String callerToken) throws Exception;
+
+    /** Execute with validated uploaded files injected into the isolated runtime workspace under {@code _uploads/}. */
+    default PythonExecuteResult execute(String id, JSONObject param, String lang, User user, UserDataPermission permission,
+            int timeoutMinutes, ExecutionTarget target,
+            io.ontomato.dataengine.service.authorization.AuthorizationService.ActionPath path,
+            String callerToken, List<ActionExecutionFiles.UploadedFile> uploadedFiles) throws Exception {
+        if (uploadedFiles == null || uploadedFiles.isEmpty()) {
+            return execute(id, param, lang, user, permission, timeoutMinutes, target, path, callerToken);
+        }
+        throw new UnsupportedOperationException("execute with uploadedFiles must be implemented");
+    }
 
     default PythonExecuteResult execute(String id, JSONObject param, String lang, User user,
             UserDataPermission permission, int timeoutMinutes, ExecutionTarget target) throws Exception {
@@ -58,16 +67,12 @@ public interface ActionService {
 	 */
 	public Action save(Action action, String explanationRef, Owner owner, String lang) throws Exception;
 
-	/** An unsaved draft's explanation, and the reference a later save of exactly this code reuses it by. */
-	record ExplainedDraft(JSONArray codeSegments, BusinessMeaning businessMeaning, String explanationRef) {}
-
 	/**
-	 * Explains code that is not saved, as the given owner, through the same explanation core a save uses; nothing is
-	 * saved. The accepted result is recorded on the explanation run with the code's digest and the explanation version,
-	 * so a later save of the same code reuses it by reference instead of explaining again.
+	 * Inserts an Action with its stored metadata and search vector in the caller's import transaction.
+	 * The caller supplies its final ID and the Function already saved in the same domain.
 	 */
-	public ExplainedDraft explainDraft(String code, List<Parameter> parameters, Owner owner, String lang);
-	
+	Action insertDomainConfig(Action action, String brief, String vector, String lang);
+
 	public void delete(String id, String lang, User user) throws Exception;
 
 	String deleteRefusal(String id, String lang, SubjectContext subject);

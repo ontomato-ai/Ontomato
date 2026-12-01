@@ -1158,10 +1158,9 @@ public class ClickHouseAdapter extends SandboxDataAdapter {
 	}
 
 	@Override
-	public Map<String, Object> query(JSONObject dsl, String sandboxId, String domainId, VectorResourceDao vectorResourceDao, DataRagConfig dataRagConfig) throws Exception {
+	public Map<String, Object> query(JSONObject dsl, String sandboxId, String domainId, VectorResourceDao vectorResourceDao, DataRagConfig dataRagConfig, UserDataPermission permission) throws Exception {
 		boolean inSandbox = sandboxTarget != null;
 
-		UserDataPermission userDataPermission = new UserDataPermission();
 		JSONArray dsls = new JSONArray();
 		dsls.add(dsl);
 		@SuppressWarnings("unchecked")
@@ -1174,16 +1173,17 @@ public class ClickHouseAdapter extends SandboxDataAdapter {
 		JSONObject data;
 		if (inSandbox) {
 			classDefs = sandboxClasses(classDefs);
+			var sandboxPermission = sandboxRows(sandboxId, classDefs, permission);
 			jsonRule.put("classDef", classDefs);
 			for (Map<String, Object> classDef : classDefs) {
 				String className = sandboxClassName(sandboxId, (String) classDef.get("className"));
 				classDef.put("className", className);
 			}
 			String sandboxDslStr = rewriteSandboxDsl(dslStr, sandboxId);
-			result = HttpRequestUtil.executeDsl(dataRagConfig, this, sandboxDslStr, null, true, jsonRule, vectorResourceDao, userDataPermission, DslExecutionMode.OPTIMIZED, domainId)[1];
+			result = HttpRequestUtil.executeDsl(dataRagConfig, this, sandboxDslStr, null, true, jsonRule, vectorResourceDao, sandboxPermission, DslExecutionMode.OPTIMIZED, domainId)[1];
 			data = result.data();
 		} else {
-			result = HttpRequestUtil.executeDsl(dataRagConfig, this, dslStr, null, true, jsonRule, vectorResourceDao, userDataPermission, DslExecutionMode.OPTIMIZED, domainId)[1];
+			result = HttpRequestUtil.executeDsl(dataRagConfig, this, dslStr, null, true, jsonRule, vectorResourceDao, permission, DslExecutionMode.OPTIMIZED, domainId)[1];
 			data = result.data();
 		}
 

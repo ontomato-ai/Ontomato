@@ -64,11 +64,11 @@ const skillTypeEntry = platformTypeTableEntrySchema.parse({
       batch: false,
       inputSchema: { type: "object" },
       target: { source: "none" },
-      upload: {
-        input: "file",
+      uploads: [{
+        input: "/file",
         accept: [{ mime: "application/zip", extension: ".zip" }],
         maxBytes: 20 * 1024 * 1024,
-      },
+      }],
     },
     {
       id: EXPORT_SKILL,
@@ -201,11 +201,11 @@ const importOpDescriptor = {
   target: { source: "none" },
   inputSchema: {},
   resultSchema: {},
-  upload: {
-    input: "file",
+  uploads: [{
+    input: "/file",
     accept: [{ mime: "application/zip", extension: ".zip" }],
     maxBytes: 20 * 1024 * 1024,
-  },
+  }],
 };
 
 const exportOpDescriptor = {

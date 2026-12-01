@@ -31,6 +31,15 @@ function requestOwnerPost(host: DataQueryOperationHost, path: string, body: unkn
   });
 }
 
+export async function ownerGet<Envelope>(
+  host: DataQueryOperationHost, path: string, schema: z.ZodType<Envelope>,
+): Promise<Envelope> {
+  const response = await host.request(`${DATA_QUERY_GATEWAY}${path}`, { method: "GET" });
+  if (response.status === 403) throw new BackendResponseError(response.status, await response.text());
+  if (!response.ok) throw new HttpError(response.status, `Owner request failed: ${path}`, "OWNER_UNAVAILABLE");
+  return schema.parse(await response.json());
+}
+
 export async function ownerPost<Envelope>(
   host: DataQueryOperationHost, path: string, body: unknown, schema: z.ZodType<Envelope>,
 ): Promise<Envelope> {

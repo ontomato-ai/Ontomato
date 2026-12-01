@@ -27,6 +27,8 @@ public class OntologyQueryService {
   private WriteFunctionOperationService writes;
   @org.springframework.beans.factory.annotation.Autowired
   private QueryGrantService grants;
+  @org.springframework.beans.factory.annotation.Autowired
+  private ExecutedQueryTracker executedQueries;
   private final AdminService admin;
   private final DslService dsl;
   private final MetricViewService metrics;
@@ -181,36 +183,12 @@ public class OntologyQueryService {
   }
 
   public Map<String, Object> execute(JSONObject query, QueryAccessService.Access access) {
-    if (access.grant() != null && "package-read".equals(access.grant().getString("purpose")))
-      throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Package executions must reference a declared query file");
-    return executeAuthorized(query, access, null);
-  }
-
-  public Map<String, Object> executePackage(JSONObject reference, QueryAccessService.Access access) {
-    if (reference == null || !reference.keySet().stream().allMatch(k -> Set.of("path", "parameters").contains(k)))
-      throw new IllegalArgumentException("Expected a package query reference");
-    JSONObject input = grants.packageInput(access.grant());
-    JSONObject bundle = input.getJSONObject("package"), values = input.getJSONObject("parameters");
-    String path = reference.getString("path");
-    var overrides = reference.getJSONObject("parameters");
-    if (overrides != null) {
-      var allowed = new HashSet<String>();
-      var queries = bundle.getJSONObject("manifest").getJSONObject("queries");
-      for (Object item : bundle.getJSONObject("manifest").getJSONArray("parameterBindings")) {
-        var binding = JSONObject.from(item);
-        if (Objects.equals(path, queries.getString(binding.getString("query"))) || Objects.equals(path, binding.getString("query")))
-          allowed.add(binding.getString("parameter"));
-      }
-      if (!allowed.containsAll(overrides.keySet())) throw new IllegalArgumentException("Only declared query parameter values can change");
-      values.putAll(overrides);
-    }
-    values = QueryPackage.parameters(bundle, values);
-    var result = executeAuthorized(QueryPackage.query(bundle, path, values), access, null);
-    if (result.get("data") instanceof List<?> data)
-      for (Object item : data) {
-        var marker = partial(JSONObject.from(item));
-        if (marker != null) grants.recordPackagePartial(access.grant(), marker);
-      }
+    JSONObject normalizedQuery = normalized(query);
+    var result = executeAuthorized(normalizedQuery, access, null);
+    var grant = access.grant();
+    if (grant != null && "user-read".equals(grant.getString("purpose")))
+      executedQueries.record(grant.getString("runId"), normalizedQuery,
+          JSONObject.from(result).getJSONObject("sourceAnalysis"));
     return result;
   }
 
@@ -221,15 +199,13 @@ public class OntologyQueryService {
   }
 
   Map<String, Object> executeGoverned(JSONObject query, QueryAccessService.Access access, JSONObject predicate) {
-    if (access.grant() != null && "package-read".equals(access.grant().getString("purpose")))
-      throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Package executions must reference a declared query file");
-    return executeAuthorized(query, access, predicate);
+    return executeAuthorized(normalized(query), access, predicate);
   }
 
   private Map<String, Object> executeAuthorized(JSONObject query, QueryAccessService.Access access, JSONObject predicate) {
     Map<String, Object> result;
     try {
-      result = executeQuery(normalized(query), access, predicate);
+      result = executeQuery(query, access, predicate);
     } catch (ResponseStatusException error) {
       if (error.getStatusCode().value() != HttpStatus.FORBIDDEN.value()
           && error.getStatusCode().value() != HttpStatus.NOT_FOUND.value())
@@ -252,19 +228,20 @@ public class OntologyQueryService {
 
   private Map<String, Object> executeQuery(JSONObject query, QueryAccessService.Access access, JSONObject predicate) throws Exception {
     validateQuery(query, access);
-    if (access.target().mode() == ExecutionTarget.Mode.SANDBOX || access.grant() != null && QueryGrantService.readsThroughWriteProgram(access.grant())) {
+    var grant = access.grant();
+    String purpose = grant == null ? null : grant.getString("purpose");
+    boolean internal = "user-read".equals(purpose) || "action-execution".equals(purpose) || "sandbox-write".equals(purpose);
+    if (access.target().mode() == ExecutionTarget.Mode.SANDBOX) {
       var definitions = classes(access);
       var analysis = QuerySourceAnalysis.fromDsl(query, definitions);
       QueryPermissions.authorizeInputs(analysis, access.permission(), definitions);
       if (predicate != null) query.getJSONObject("answer").getJSONArray("steps").getJSONObject(0).getJSONObject("graph")
           .getJSONArray("patterns").getJSONObject(0).getJSONArray("objects").getJSONObject(0)
           .put("conditions", JSONObject.of("properties", predicate));
-      var restricted = (JSONObject) io.ontomato.dataengine.util.DslPermissionUtil.addRowPermission(
-          "[" + query.toJSONString() + "]", definitions, access.permission())[0];
-      return QueryPermissions.response(writes.query(restricted, access.target().sandboxId(), access.user().getDomainId()), analysis, access.permission(), true);
+      var result = writes.query(query, access.target().sandboxId(), access.user().getDomainId(), access.permission());
+      return QueryPermissions.response(result, analysis, access.permission(), internal);
     }
     if (predicate != null) return dsl.executeGovernedRead(query, predicate, access.permission(), access.user());
-    boolean internal = access.grant() != null && ("user-read".equals(access.grant().getString("purpose")) || "package-read".equals(access.grant().getString("purpose")));
     return internal ? dsl.executeInternal(query, access.permission(), access.user()) : dsl.executeV1(query, access.permission(), access.user());
   }
 
@@ -403,9 +380,8 @@ public class OntologyQueryService {
     JSONObject definition = JSONObject.of(
             "id",
             metric.getId(),
-            "queryPackage", function.getQueryPackage(),
-            "code",
-            function.getCode(),
+            "files",
+            function.getFiles() == null ? null : FunctionPackage.normalize(function.getFiles()),
             "parameters",
             function.getParameters(),
             "returnDef",
@@ -457,9 +433,10 @@ public class OntologyQueryService {
   }
 
   private JSONObject metricAnalysis(MetricView metric) {
-    var returns = metric.getFunction().getReturnDef();
-    return returns.getSourceAnalysis() != null ? returns.getSourceAnalysis()
-        : QuerySourceAnalysis.fromStoredSources(returns.getOutKeyRefs());
+    var returns = metric.getFunction() == null ? null : metric.getFunction().getReturnDef();
+    if (returns == null || returns.getSourceAnalysis() == null)
+      throw new IllegalArgumentException("MetricView read Function requires returnDef.sourceAnalysis");
+    return QuerySubgraphContract.validate(returns.getSourceAnalysis());
   }
 
   /**
@@ -493,8 +470,6 @@ public class OntologyQueryService {
     var function = metric.getFunction();
     if (function.getReturnDef() != null && function.getReturnDef().getClassNames() != null)
       involved.addAll(function.getReturnDef().getClassNames());
-    if (function.getReturnDef() != null && function.getReturnDef().getOutKeyRefs() != null)
-      for (var ref : function.getReturnDef().getOutKeyRefs()) involved.add(ref.getClassName());
     if (function.getParameters() != null)
       for (var parameter : function.getParameters())
         if (parameter.getClassNames() != null) involved.addAll(parameter.getClassNames());
@@ -576,16 +551,18 @@ public class OntologyQueryService {
       var function = metric.getFunction();
       spec.put("sourceAnalysis", sourceAnalysis);
       Set<String> involved = involvedClasses(metric, sourceAnalysis);
-      if (function.getReturnDef() != null && function.getReturnDef().getOutKeyRefs() != null)
-        for (var ref : function.getReturnDef().getOutKeyRefs())
+      QueryPermissions.sources(sourceAnalysis).forEach((outputKey, sources) -> {
+        for (var source : sources) {
           fields.add(
               JSONObject.of(
                   "className",
-                  ref.getClassName(),
+                  source.className(),
                   "attribute",
-                  ref.getAttrName(),
+                  source.attrName(),
                   "outputKey",
-                  ref.getKey()));
+                  outputKey));
+        }
+      });
       if (function.getParameters() != null)
         for (var parameter : function.getParameters()) {
           JSONObject field = JSONObject.of("parameter", parameter.getName());

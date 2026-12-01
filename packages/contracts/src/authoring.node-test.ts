@@ -26,7 +26,7 @@ test("authoring operation input cannot carry Workbench authority", () => {
   assert.equal(authoringHostRunSchema.safeParse({ ...host, target: { kind: "live", contextId: executionId } }).success, false);
   assert.equal(authoringHostRunSchema.safeParse({ ...host, target: { kind: "bogus" } }).success, false);
 
-  const action = { code: "print('checked')", parameterDefs: [] };
+  const action = { files: [{ path: "main.py", content: "# ontomato-python:2\nprint(1)" }] };
   assert.deepEqual(authoringOperations.action.test.body.parse(action), action);
   assert.equal(authoringOperations.action.test.body.safeParse({
     ...action, runId, executionUserId: host.executionUserId, target: { kind: "live" },
@@ -59,16 +59,16 @@ test("Action sandbox input uses inline samples and one structured DSL object", (
   assert.equal(authoringOperations.action["query-sandbox"].body.safeParse({ dsl: ["query"] }).success, false);
 });
 
-test("MetricView tests take the complete existing QueryPackage", () => {
-  const { pythonAggregate: queryPackage } = JSON.parse(
-    readFileSync(new URL("../examples/query-packages.json", import.meta.url), "utf8"),
-  );
-  const body = { queryPackage, columnLabels: { total: "Total" } };
-  assert.deepEqual(authoringOperations["metric-view"].test.body.parse(body), body);
-  assert.equal(authoringOperations["metric-view"].test.body.safeParse({
-    ...body, queryPackage: { ...queryPackage, files: queryPackage.files.slice(1) },
-  }).success, false);
-  assert.equal("prepare" in authoringOperations["metric-view"], false);
+test("MetricView tests and explanations accept DSL files and reject duplicate paths", () => {
+  const files = [{ path: "queries/total.json", content: '{"answer":{"steps":[{}]}}' }];
+  const body = { files, columnLabels: { total: "Total" } };
+  const metric = authoringOperations["metric-view"];
+  assert.deepEqual(metric.test.body.parse(body), body);
+  const explanation = { ...body, operation: "OPERATION_READ" };
+  assert.deepEqual(metric["explain-draft"].body.parse(explanation), explanation);
+  assert.equal(metric.test.body.safeParse({ ...body, files: [...files, ...files] }).success, false);
+  assert.equal(metric.test.body.safeParse({ ...body, parameters: [], parameterDefs: [] }).success, false);
+  assert.equal("prepare" in metric, false);
 });
 
 test("test rereads and adoption preserve the same evidence", () => {
@@ -89,7 +89,7 @@ test("test rereads and adoption preserve the same evidence", () => {
 });
 
 test("historical evidence requests carry only the original host facts and their declared input", () => {
-  const definition = { name: "Adjust employee", function: { code: "print('checked')" } };
+  const definition = { name: "Adjust employee", function: { files: [{ path: "main.py", content: "# ontomato-python:2\nprint(1)" }] } };
   const run = { ...host, expiresAt: 1 };
   const readTest = platformAuthoringEvidenceOperations["read-test"];
   const adopt = platformAuthoringEvidenceOperations.adopt;
@@ -110,7 +110,7 @@ test("historical evidence requests carry only the original host facts and their 
 
 test("Action test and explanation accept the same multi-class asset parameters", () => {
   const body = {
-    code: "print('checked')",
+    files: [{ path: "main.py", content: "# ontomato-python:2\nprint(1)" }],
     parameterDefs: [
       { name: "subject", type: "TYPE_ONTOOBJ", classNames: ["/Employee", "/Contractor"] },
       { name: "weights", type: "TYPE_NUMBER_ARRAY", value: [1, 2] },
@@ -119,7 +119,7 @@ test("Action test and explanation accept the same multi-class asset parameters",
   const explain = authoringOperations.action["explain-draft"];
   assert.deepEqual(authoringOperations.action.test.body.parse(body), body);
   assert.deepEqual(explain.body.parse(body), body);
-  assert.equal(explain.body.safeParse({ code: body.code }).success, false);
+  assert.equal(explain.body.safeParse({ parameterDefs: body.parameterDefs }).success, false);
   assert.equal(authoringOperations.action.test.body.safeParse({
     ...body, parameterDefs: [{ name: "subject", type: "TYPE_ONTOOBJ", className: "/Employee" }],
   }).success, false);

@@ -17,7 +17,7 @@ import { panelModuleFor, type DirectPanelMount, type PanelMemberReadRequest } fr
 import type { PanelMemberLiveReadRequest, PanelObserveHandlers } from "../../../apps-sdk/src/panel/direct";
 import en from "../../../workbench-ui/src/locales/en";
 import { loadDomainComponent } from "../domain-component";
-import guide from "../../../../agent-skills/ontomato-app-builder/references/panel-authoring/recipes/conversation-workbench.md?raw";
+import sessionReaderProbe from "./fixtures/agent-session-reader-probe.mjs?raw";
 
 it("offers the same member SDK to an authored component without exposing the panel host", async () => {
   const component = await loadDomainComponent({
@@ -48,24 +48,7 @@ it("offers useAgentSessionReader through the domain chat SDK", async () => {
   expect(component).toHaveProperty("name", "function");
 });
 
-it("runs the published conversation example through write receipts and reply and task observation lifecycles", async () => {
-  const section = guide.split("## Custom conversation presentation\n")[1]!;
-  const module = section.split("```js\n")[1]!.split("\n```")[0]!
-    .replace("const reader = useAgentSessionReader();", `const reader = useAgentSessionReader();
-      const otherReader = useAgentSessionReader();
-      const shared = reader.history === otherReader.history && reader.reply === otherReader.reply
-        && reader.historyState === otherReader.historyState && reader.replyState === otherReader.replyState;
-      const held = shallowRef(false);
-      let heldReceipt;
-      async function holdReceipt() {
-        heldReceipt = await send.run({ message: "Held successful write" });
-        held.value = heldReceipt.decision === "confirm" && heldReceipt.response.kind === "dispatched"
-          && heldReceipt.response.outcome?.kind === "success";
-      }
-      function refreshHeld() {
-        if (held.value) return reader.refreshTail(heldReceipt);
-      }`)
-    .replace("...reader, ...tasks, draft,", "...reader, ...tasks, shared, held, holdReceipt, refreshHeld, draft,");
+it("handles write receipts and observation lifecycles in a mounted member", async () => {
   const id = (n: number) => `10000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
   const date = "2026-11-30T00:00:00.000Z";
   const sessionId = id(1), runId = id(2), streamId = id(3), taskId = id(4), childId = id(5), childStream = id(6);
@@ -152,7 +135,7 @@ it("runs the published conversation example through write receipts and reply and
     },
     readProjection: async () => ({ projection, domainComponent: {
       domainId: "author-fixture", componentId: projection.componentId, revision: 1,
-      source: { module, template: `<section>
+      source: { module: sessionReaderProbe, template: `<section>
         <input v-model="draft"><button class="send" @click="sendMessage">Send</button>
         <button class="answer" @click="answerQuestion('Square', '${id(13)}', 1)">Answer</button>
         <button class="stop" @click="stopRun('${runId}')">Stop</button>
@@ -502,7 +485,7 @@ it("reads and writes only the bound member and passes the history seed unchanged
       kind: "action", effect: "write", batch: name === "batch" || name === "denied", handlerRef, label: name,
       target: name === "targetless" ? { source: "none" } : { source: "input", input: "sessionTarget" },
       ...(name === "denied" && { unavailable: { reason: "Owner refused this operation" } }),
-      ...(name === "upload" && { upload: { input: "file", accept: "any", maxBytes: 1024 } }),
+      ...(name === "upload" && { uploads: [{ input: "/file", accept: "any", maxBytes: 1024 }] }),
       inputSchema: { type: "object", properties }, resultSchema: { type: "object" },
     }];
   }));

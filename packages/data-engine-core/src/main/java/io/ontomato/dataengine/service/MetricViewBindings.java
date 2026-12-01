@@ -23,16 +23,30 @@ public final class MetricViewBindings {
 
   public static void validate(Function function, List<MetricViewBinding> bindings) {
     Set<String> ids = new HashSet<>();
-    for (MetricViewBinding binding : bindings) {
+    for (int i = 0; i < bindings.size(); i++) {
+      MetricViewBinding binding = bindings.get(i);
       if (binding.getId() != null && !ids.add(binding.getId()))
-        throw new IllegalArgumentException("Duplicate binding ID: " + binding.getId());
+        throw new InvalidBinding(i, "id", "Duplicate binding ID: " + binding.getId());
       if (binding.getName() == null || binding.getName().isBlank())
-        throw new IllegalArgumentException("Binding name is required");
+        throw new InvalidBinding(i, "name", "Binding name is required");
       try {
         validateDeclaredValues(function, binding.getParameters());
       } catch (IllegalArgumentException error) {
-        throw new IllegalArgumentException("Binding '" + binding.getName() + "': " + error.getMessage());
+        throw new InvalidBinding(i, "parameters", "Binding '" + binding.getName() + "': " + error.getMessage());
       }
+    }
+  }
+
+  public static final class InvalidBinding extends IllegalArgumentException {
+    private final String field;
+
+    private InvalidBinding(int index, String property, String message) {
+      super(message);
+      this.field = "/bindings/" + index + "/" + property;
+    }
+
+    public String field() {
+      return field;
     }
   }
 
@@ -53,6 +67,8 @@ public final class MetricViewBindings {
         Parameter p = function.getParameters().get(i);
         if (p.getName() == null || p.getName().isBlank())
           throw new IllegalArgumentException("Function.parameters[" + i + "].name: expected a nonempty parameter name");
+        if (!Function.OPERATION_WRITE.equals(function.getOperation()) && Parameter.TYPE_FILE.equals(p.getType()))
+          throw new IllegalArgumentException("Parameter '" + p.getName() + "': TYPE_FILE is only supported on write Actions");
         if (!names.add(p.getName()))
           throw new IllegalArgumentException("Function.parameters[" + i + "].name: duplicate parameter '" + p.getName() + "'");
         if (!values.containsKey(p.getName()))
@@ -86,7 +102,7 @@ public final class MetricViewBindings {
           value instanceof List<?> list && list.stream().allMatch(v -> v instanceof String);
       case Parameter.TYPE_NUMBER_ARRAY ->
           value instanceof List<?> list && list.stream().allMatch(v -> v instanceof Number);
-      case Parameter.TYPE_ONTOOBJ, Parameter.TYPE_VECTOR -> value instanceof Map<?, ?>;
+      case Parameter.TYPE_ONTOOBJ, Parameter.TYPE_FILE -> value instanceof Map<?, ?>;
       case Parameter.TYPE_DATASET ->
           value instanceof List<?> list && list.stream().allMatch(v -> v instanceof Map<?, ?>);
       default -> throw new IllegalArgumentException("Unknown parameter type: " + type);
@@ -129,12 +145,7 @@ public final class MetricViewBindings {
     validateValues(definition, values);
     Function execution = JSON.parseObject(
         JSON.toJSONString(definition, JSONWriter.Feature.WriteMapNullValue), Function.class);
-    if (execution.getQueryPackage() != null) {
-      for (Object item : execution.getQueryPackage().getJSONObject("manifest").getJSONArray("parameterDefs")) {
-        var parameter = (JSONObject) item;
-        parameter.put("value", values.get(parameter.getString("name")));
-      }
-    } else if (execution.getParameters() != null)
+    if (execution.getParameters() != null)
       for (Parameter p : execution.getParameters()) p.setValue(values.get(p.getName()));
     return execution;
   }

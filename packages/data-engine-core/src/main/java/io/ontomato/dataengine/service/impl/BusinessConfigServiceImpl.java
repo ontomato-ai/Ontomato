@@ -77,7 +77,6 @@ public class BusinessConfigServiceImpl implements BusinessConfigService {
 		drc.setDataAdapter(businessConfig.getDataAdapter());
 		ontomato.put("data-engine", drc);
 		ontomato.put("sso", identityRuntimeSettings.ssoSettings());
-		ontomato.put("ldap", identityRuntimeSettings.ldapSettings());
 		wholeConfig.put("ontomato", ontomato);
 
 		wholeConfig.put("subQueryCacheDir", new File("conf/" + DaoConst.SUB_QUERY_CACHE_DIR_NAME).getAbsolutePath());

@@ -68,6 +68,7 @@ function panelFixture(options: {
   config?: DirectProjection["config"];
   data?: MemberDataState;
   writes?: Pick<PanelInstanceOptions, "operations" | "confirmOperation">;
+  text?: (key: string) => string;
 } = {}) {
   const stateType = options.filter
     ? { kind: "scalar", type: "string" } as const
@@ -112,11 +113,12 @@ function panelFixture(options: {
       runNow: { operation: { kind: "PlatformOperation", id: runNow }, target: { row: true }, params: { title: { row: "label" } } },
     },
   };
+  const text = options.text ?? ((key: string) => key);
   const instance = createPanelInstance(manifest, {
     pageKey: "schedules",
     url: () => "/schedules",
     label: () => "Scheduled tasks",
-    text: key => key,
+    text,
     readProjection: async () => projection,
     ...noOperations,
     ...options.writes,
@@ -137,7 +139,7 @@ function panelFixture(options: {
     operations: computed(() => ops.value),
   };
   const provide = {
-    [panelContextKey as symbol]: { instance, manifest, t: (key: string) => key, notify: vi.fn() },
+    [panelContextKey as symbol]: { instance, manifest, t: text, notify: vi.fn() },
     [panelMemberKey as symbol]: () => member,
   };
   return { instance, data, provide };
@@ -214,6 +216,8 @@ const task = {
     stateLabel: "Paused by the owner",
     enabled: true,
     revision: 42,
+    executorId: "member-42",
+    executorName: "Ada Executor",
     frequency: "0 8 * * *",
     nextRunAt: "2026-11-26T00:00:00Z",
     pauseReason: "The import definition changed",
@@ -244,7 +248,26 @@ it("preserves the default summary groups, counts, and resolve binding", async ()
   expect(resolve.mock.calls[0]?.[0]?.id).toBe(task.primaryKey);
 });
 
-it("shows application identity, schedule, revision and recent run, and separates selection from expanding details", async () => {
+it("resolves the configured empty text through panel messages in both presentations", () => {
+  const text = (key: string) => key === "empty.tasks" ? "暂无定时任务。" : key;
+  const summaryFixture = panelFixture({
+    data: { status: "ready", value: [] },
+    text,
+  });
+  const summary = draw(ScheduledTaskSummaryList, () => ({ emptyText: "empty.tasks" }), summaryFixture.provide);
+  expect(child(summary, ".sdk-sts-empty").textContent).toBe("暂无定时任务。");
+  expect(summary.textContent).not.toContain("empty.tasks");
+
+  const cardsFixture = panelFixture({
+    data: { status: "ready", value: [] },
+    text,
+  });
+  const cards = draw(ScheduledTaskSummaryList, () => ({ presentation: "cards", emptyText: "empty.tasks" }), cardsFixture.provide);
+  expect(child(cards, '[data-state="empty"]').textContent).toContain("暂无定时任务。");
+  expect(cards.textContent).not.toContain("empty.tasks");
+});
+
+it("shows application identity, schedule, executor display name and recent run, and separates selection from expanding details", async () => {
   const { instance, provide } = panelFixture({
     data: { status: "ready", value: { rows: [task, otherTask], total: 2 } },
     config: { presentation: "cards" },
@@ -257,7 +280,8 @@ it("shows application identity, schedule, revision and recent run, and separates
   expect(card.textContent).toContain(task.label);
   expect(card.textContent).toContain(task.fields.settings);
   expect(card.textContent).toContain(task.fields.frequency);
-  expect(card.textContent).toContain(String(task.fields.revision));
+  expect(card.textContent).toContain(task.fields.executorName);
+  expect(card.textContent).not.toContain(`#${task.fields.revision}`);
   expect(view.textContent).toContain(otherTask.fields.lastRunSummary);
   const details = child(card, "button[aria-expanded]");
   expect(details.getAttribute("aria-expanded")).toBe("false");

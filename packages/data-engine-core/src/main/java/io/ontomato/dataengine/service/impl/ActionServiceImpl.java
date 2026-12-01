@@ -21,6 +21,7 @@ import io.ontomato.dataengine.bean.PythonExecuteResult;
 import io.ontomato.dataengine.bean.action.Action;
 import io.ontomato.dataengine.bean.action.BusinessMeaning;
 import io.ontomato.dataengine.bean.function.Function;
+import io.ontomato.dataengine.bean.function.FunctionFile;
 import io.ontomato.dataengine.bean.function.Parameter;
 import io.ontomato.dataengine.bean.function.ReturnDef;
 import io.ontomato.dataengine.config.ServiceConst;
@@ -29,8 +30,10 @@ import io.ontomato.dataengine.core.bean.User;
 import io.ontomato.dataengine.dao.ActionDao;
 import io.ontomato.dataengine.dao.FunctionDao;
 import io.ontomato.dataengine.dao.KnowledgeDao;
+import io.ontomato.dataengine.dao.WorkflowDao;
 import io.ontomato.dataengine.schedules.ScheduleJson;
 import io.ontomato.dataengine.service.ABCProgramService;
+import io.ontomato.dataengine.service.ActionExecutionFiles;
 import io.ontomato.dataengine.service.ActionForm;
 import io.ontomato.dataengine.service.ActionPreconditionService;
 import io.ontomato.dataengine.service.ActionService;
@@ -38,6 +41,11 @@ import io.ontomato.dataengine.service.ActionRuntimeGrant;
 import io.ontomato.dataengine.service.DataPermissionLookup;
 import io.ontomato.dataengine.service.ActionTrialStore;
 import io.ontomato.dataengine.service.CapabilityGrantLookup;
+import io.ontomato.dataengine.service.FunctionCodeExplanationService;
+import io.ontomato.dataengine.service.FunctionPackage;
+import io.ontomato.dataengine.service.FunctionPackage.ExplanationWrite;
+import io.ontomato.dataengine.service.FunctionDefinitionWriter;
+import io.ontomato.dataengine.service.FunctionReExplainJobService;
 import io.ontomato.dataengine.service.IdentitySnapshotLookup;
 import io.ontomato.dataengine.service.ActionFunctionAdmission;
 import io.ontomato.dataengine.service.AdminService;
@@ -48,7 +56,6 @@ import io.ontomato.dataengine.service.OwnerRefusal;
 import io.ontomato.dataengine.service.PanelFormFields;
 import io.ontomato.dataengine.service.ParameterForms;
 import io.ontomato.dataengine.service.agent.AgentRuntimeClient;
-import io.ontomato.dataengine.service.agent.OntologyAgentAccess;
 import io.ontomato.dataengine.service.agent.OntologyGenerationPrompts;
 import io.ontomato.dataengine.service.agent.OntologyAgentStore;
 import io.ontomato.dataengine.service.agent.OntologyAgentStore.Owner;
@@ -68,6 +75,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -84,6 +92,10 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
   @Autowired private ActionDao actionDao;
 
   @Autowired private FunctionDao functionDao;
+
+  @Autowired(required = false) private FunctionCodeExplanationService explanationService;
+
+  @Autowired(required = false) private FunctionReExplainJobService reExplainJobService;
 
   @Autowired private KnowledgeDao knowledgeDao;
 
@@ -110,6 +122,8 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
   @Autowired private IdentitySnapshotLookup identitySnapshots;
 
   @Autowired private WorkflowRunResolver workflowRuns;
+
+  @Autowired(required = false) private WorkflowDao workflowDao;
 
 
   @PostConstruct
@@ -241,22 +255,20 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
     try (var generation =
         generationService.generate("action", businessId, prompt, lang, domainId)) {
       JSONObject envelope = generation.result();
-      if (!(envelope.get("code") instanceof String)) throw new IllegalArgumentException("code: expected String; supply this field with its declared JSON type");
+      if (!(envelope.get("files") instanceof List<?>)) throw new IllegalArgumentException("files: expected JSONArray of {path, content}; supply this field with its declared JSON type");
       if (!(envelope.get("name") instanceof String)) throw new IllegalArgumentException("name: expected String; supply this field with its declared JSON type");
       if (!(envelope.get("logic") instanceof String)) throw new IllegalArgumentException("logic: expected String; supply this field with its declared JSON type");
       if (!(envelope.get("classNames") instanceof JSONArray)) throw new IllegalArgumentException("classNames: expected JSONArray; supply this field with its declared JSON type");
-      if (!(envelope.get("parameterDefs") instanceof JSONArray)) throw new IllegalArgumentException("parameterDefs: expected JSONArray; supply this field with its declared JSON type");
-      String code = envelope.getString("code");
+      Object rawParams = envelope.containsKey("parameters") ? envelope.get("parameters") : envelope.get("parameterDefs");
+      if (!(rawParams instanceof JSONArray defsArray)) throw new IllegalArgumentException("parameters: expected JSONArray; supply this field with its declared JSON type");
+      List<FunctionFile> rawFiles = FunctionPackage.parseFilesInput(envelope.get("files"));
       String name = envelope.getString("name");
       String logic = envelope.getString("logic");
       JSONArray classNamesArray = envelope.getJSONArray("classNames");
-      if (code == null || code.isBlank()) throw new IllegalArgumentException("code: expected a nonempty Python program with # ontomato-python:2");
       if (name == null || name.isBlank()) throw new IllegalArgumentException("name: expected a nonempty string");
       if (logic == null || logic.isBlank()) throw new IllegalArgumentException("logic: expected a nonempty string explaining the program");
       if (classNamesArray == null || classNamesArray.isEmpty()) throw new IllegalArgumentException("classNames: expected a nonempty array of class names");
       List<String> classNames = classNamesArray.toList(String.class);
-      JSONArray defsArray = envelope.getJSONArray("parameterDefs");
-      if (defsArray == null) throw new IllegalArgumentException("parameterDefs: expected an array; use [] for no parameters");
       List<Parameter> parameterDefs =
           DBSchemaUtil.buildParameters(defsArray.toList(Map.class), classDefs);
       Function function = new Function();
@@ -265,7 +277,7 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
       function.setDomainId(domainId);
       function.setName(name);
       function.setParameters(parameterDefs);
-      function.setCode(code);
+      function.setFiles(FunctionPackage.accept(rawFiles, parameterDefs, lang));
       function.setLogic(logic);
 
       ReturnDef returnDef = new ReturnDef();
@@ -282,22 +294,10 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
       action.setSubmissionCriteria(envelope.getJSONObject("submissionCriteria"));
       action.setTarget(envelope.getObject("target", io.ontomato.dataengine.bean.action.ActionTarget.class));
       if (!persistence) actionDao.validateDefinition(action);
-      {
-        Object[] explain =
-            explainCode(
-                function.getParameters(),
-                function.getCode(),
-                action.getDomainId(),
-                lang,
-                businessId,
-                (explanation, segments, meaning) -> new Object[] {segments, meaning});
-        JSONArray codeSegments = (JSONArray) explain[0];
-        BusinessMeaning businessMeaning = (BusinessMeaning) explain[1];
-        action.setCodeSegments(codeSegments);
-        action.setBusinessMeaning(businessMeaning);
+      if (explanationService != null) {
+        var explained = explanationService.explainFunction(function, lang);
+        setExplanation(action, explained.codeHash(), explained.codeSegments(), explained.businessMeaning(), explained.sourceAnalysis());
       }
-      action.setCodeHash(CodeHashUtil.sha256(function.getCode()));
-      action.setExplanationVersion(Action.EXPLANATION_VERSION);
       action.setDefinition(ActionDefinitionProjector.project(action));
       return generation.settle(
           () -> {
@@ -329,6 +329,14 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
         if (scheduledReferences.referencesAction(action.getId())
             && !Objects.equals(previous.getFunction().getId(), action.getFunction().getId()))
           throw new OwnerRefusal("ACTION_REFERENCED", "A scheduled action must retain its referenced function");
+        if (Parameter.hasFileParameter(action.getFunction().getParameters())) {
+          if (scheduledReferences != null && scheduledReferences.referencesAction(action.getId()))
+            throw new OwnerRefusal("ACTION_FILE_TRIGGER_UNSUPPORTED",
+                "An action referenced by a scheduled task cannot declare TYPE_FILE parameters");
+          if (workflowDao != null && workflowDao.referencesAction(owner.domainId(), action.getId()))
+            throw new OwnerRefusal("ACTION_FILE_WORKFLOW_UNSUPPORTED",
+                "An action referenced by a workflow cannot declare TYPE_FILE parameters");
+        }
       }
       action.setDomainId(owner.domainId());
       action.setCreatedBy(previous == null ? owner.userId() : previous.getCreatedBy());
@@ -337,32 +345,68 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
       if (function.getId() != null && (previous == null
           || !function.getId().equals(previous.getFunction().getId())))
         throw new OwnerRefusal("ACTION_FUNCTION_INVALID", "The function must belong to this action");
-      boolean sameCode = previous != null && Objects.equals(previous.getFunction().getCode(), function.getCode());
-      if (previous != null && Action.STATUS_PUBLISHED.equals(previous.getStatus()) && !sameCode)
-        throw new OwnerFieldRefusal("ACTION_PUBLISHED_FROZEN", "/function/code", "invalid_object",
+      String newHash = FunctionPackage.hash(function.getFiles());
+      String previousHash = previous == null || previous.getFunction() == null || previous.getFunction().getFiles() == null
+          ? null : FunctionPackage.hash(previous.getFunction().getFiles());
+      boolean sameFiles = previous != null && Objects.equals(previousHash, newHash);
+      if (previous != null && Action.STATUS_PUBLISHED.equals(previous.getStatus()) && !sameFiles)
+        throw new OwnerFieldRefusal("ACTION_PUBLISHED_FROZEN", "/function/files", "invalid_object",
             langService.get(lang, "Action.publishedIsFrozen"));
 
       // Explanations and the reviewer come from the owner, never from the save body.
       clearExplanation(action);
       action.setReviewedBy(previous == null ? null : previous.getReviewedBy());
       if (explanationRef != null) {
-        String codeHash = CodeHashUtil.sha256(function.getCode());
-        JSONObject evidence = generationService.explanationEvidence(explanationRef, owner);
-        if (!codeHash.equals(evidence.getString("sourceDigest"))
-            || evidence.getIntValue("explanationVersion") != Action.EXPLANATION_VERSION)
-          throw new OwnerFieldRefusal("ACTION_EXPLANATION_MISMATCH", "/explanationRef", "invalid_object",
-              "The explanation belongs to other code or an older version. Explain the current code again.");
-        JSONObject accepted = evidence.getJSONObject("acceptedResult");
-        setExplanation(action, codeHash, accepted.getJSONArray("codeSegments"),
-            accepted.getObject("businessMeaning", BusinessMeaning.class));
-      } else if (sameCode && ActionCodeExplanationValidator.ready(previous)) {
-        setExplanation(action, previous.getCodeHash(), previous.getCodeSegments(), previous.getBusinessMeaning());
+        ActionFunctionAdmission.requireSupported(function, langService, lang);
+        if (explanationService != null) {
+          try {
+            var explained = explanationService.loadVerifiedExplanation(
+                explanationRef, Function.OPERATION_WRITE, function.getFiles(), null, owner);
+            applyVerifiedExplanation(action, previous, explained.codeHash(), explained.codeSegments(),
+                explained.businessMeaning(), explained.sourceAnalysis());
+          } catch (OwnerFieldRefusal refusal) {
+            throw refusal;
+          } catch (OwnerRefusal refusal) {
+            throw new OwnerFieldRefusal("ACTION_EXPLANATION_MISMATCH", "/explanationRef", "invalid_object",
+                refusal.getMessage());
+          } catch (Exception error) {
+            throw new OwnerFieldRefusal("ACTION_EXPLANATION_MISMATCH", "/explanationRef", "invalid_object",
+                error.getMessage());
+          }
+        } else {
+          JSONObject evidence = generationService.explanationEvidence(explanationRef, owner);
+          JSONObject accepted = evidence.getJSONObject("acceptedResult");
+          if (!newHash.equals(evidence.getString("sourceDigest"))
+              || evidence.getIntValue("explanationVersion") != Function.EXPLANATION_VERSION
+              || accepted == null || !Function.OPERATION_WRITE.equals(accepted.getString("operation")))
+            throw new OwnerFieldRefusal("ACTION_EXPLANATION_MISMATCH", "/explanationRef", "invalid_object",
+                "The explanation belongs to other code or an older version. Explain the current code again.");
+          applyVerifiedExplanation(action, previous, newHash, accepted.getJSONArray("codeSegments"),
+              accepted.getObject("businessMeaning", BusinessMeaning.class), accepted.getJSONObject("sourceAnalysis"));
+        }
+      } else if (sameFiles && FunctionPackage.isExplanationReady(previous.getFunction())) {
+        copyExplanation(action, previous);
       }
       action.setStatus(previous == null ? Action.STATUS_PENDING_REVIEW : previous.getStatus());
       return persistDraft(action, lang);
     });
     completeDraftInBackground(saved, owner, lang);
     return saved;
+  }
+
+  private static final String INVALID_STORED_STATUS = "status: expected PENDING_REVIEW, PUBLISHED or UNUSED";
+
+  @Override
+  public Action insertDomainConfig(Action action, String brief, String vector, String lang) {
+    if (!ActionForm.isStoredStatus(action.getStatus()))
+      throw new OwnerFieldRefusal("ACTION_STATUS_INVALID", "/status", "invalid_option", INVALID_STORED_STATUS);
+    Function function = action.getFunction();
+    requireActionFunction(function, lang);
+    if (!action.getDomainId().equals(function.getDomainId()))
+      throw new OwnerFieldRefusal("ACTION_FUNCTION_INVALID", "/function", "target_unavailable",
+          "The Function must belong to the Action's domain");
+    actionDao.validateDefinition(action);
+    return actionDao.insertDomainConfig(action, brief, vector);
   }
 
   Action persistDraft(Action action, String lang) {
@@ -384,39 +428,32 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
         log.warn("Could not index action {}", id, error);
       }
     });
-    if (ActionCodeExplanationValidator.ready(action)) return;
+    if (explanationService == null || FunctionPackage.isExplanationReady(action.getFunction())) return;
     Function function = action.getFunction();
-    String code = function.getCode();
-    String codeHash = CodeHashUtil.sha256(code);
-    List<Parameter> parameters = function.getParameters();
-    OntologyAgentAccess.Context capturedContext = generationService.captureContext(owner, lang);
-    String sourceRun = capturedContext != null
-        && (capturedContext.token() != null || capturedContext.apiKey() != null)
-        ? null : OntologyGenerationService.sourceRun();
+    String codeHash = FunctionPackage.hash(function.getFiles());
     Thread.startVirtualThread(() -> {
       try {
-        OntologyGenerationService.Work<Object> explain = () -> explainCode(parameters, code, domain, lang,
-            UUID.randomUUID().toString(),
-            (explanation, segments, meaning) -> writeExplanation(id, domain, codeHash, segments, meaning));
-        OntologyGenerationService.Work<Object> run = sourceRun == null
-            ? explain : () -> OntologyGenerationService.asSourceRun(sourceRun, explain);
-        if (capturedContext != null) OntologyGenerationService.asContext(capturedContext, run);
-        else OntologyGenerationService.asOwner(new SimpleUser(owner.userId(), null, null, true, domain), run);
+        var explained = explanationService.explainFunction(function, lang);
+        writeExplanation(id, domain, codeHash, explained.codeSegments(), explained.businessMeaning(), explained.sourceAnalysis());
       } catch (Exception error) {
         log.warn("Could not explain action {}", id, error);
       }
     });
   }
 
-  private boolean writeExplanation(String id, String domain, String codeHash, JSONArray segments, BusinessMeaning meaning) {
+  private ExplanationWrite writeExplanation(String id, String domain, String codeHash, JSONArray segments,
+      BusinessMeaning meaning, JSONObject graph) {
     return store.transaction(() -> {
       actionDao.lock(id, domain);
       Action current = queryById(id);
       if (current == null || !domain.equals(current.getDomainId())
-          || !codeHash.equals(CodeHashUtil.sha256(current.getFunction().getCode()))) return false;
-      setExplanation(current, codeHash, segments, meaning);
+          || current.getFunction() == null
+          || !codeHash.equals(FunctionPackage.hash(current.getFunction().getFiles()))) return ExplanationWrite.SKIPPED;
+      if (FunctionPackage.keepExistingExplanation(current.getFunction(), codeHash, segments))
+        return ExplanationWrite.PRESERVED;
+      setExplanation(current, codeHash, segments, meaning, graph);
       actionDao.updateExplanation(current);
-      return true;
+      return segments == null ? ExplanationWrite.SAVED_WITHOUT_SEGMENTS : ExplanationWrite.SAVED;
     });
   }
 
@@ -425,13 +462,33 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
     action.setBusinessMeaning(null);
     action.setCodeHash(null);
     action.setExplanationVersion(null);
+    if (action.getFunction() != null && action.getFunction().getReturnDef() != null)
+      action.getFunction().getReturnDef().setSourceAnalysis(null);
   }
 
-  private static void setExplanation(Action action, String codeHash, JSONArray segments, BusinessMeaning meaning) {
+  private static void applyVerifiedExplanation(Action action, Action previous, String hash, JSONArray segments,
+      BusinessMeaning meaning, JSONObject graph) {
+    if (previous != null && FunctionPackage.keepExistingExplanation(previous.getFunction(), hash, segments))
+      copyExplanation(action, previous);
+    else
+      setExplanation(action, hash, segments, meaning, graph);
+  }
+
+  private static void copyExplanation(Action action, Action previous) {
+    var returns = previous.getFunction().getReturnDef();
+    setExplanation(action, previous.getCodeHash(), previous.getCodeSegments(), previous.getBusinessMeaning(),
+        returns == null ? null : returns.getSourceAnalysis());
+  }
+
+  private static void setExplanation(Action action, String codeHash, JSONArray segments, BusinessMeaning meaning,
+      JSONObject graph) {
     action.setCodeSegments(segments);
     action.setBusinessMeaning(meaning);
     action.setCodeHash(codeHash);
-    action.setExplanationVersion(Action.EXPLANATION_VERSION);
+    action.setExplanationVersion(Function.EXPLANATION_VERSION);
+    var function = action.getFunction();
+    if (function.getReturnDef() == null && graph != null) function.setReturnDef(new ReturnDef());
+    if (function.getReturnDef() != null) function.getReturnDef().setSourceAnalysis(graph);
   }
 
   private void requireActionFunction(Function function, String lang) {
@@ -571,6 +628,7 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
     String domainId = user.getDomainId();
     String importer = user.getId();
     var subject = authorization.subject(user);
+    boolean trustedImport = subject != null && subject.roles() != null && subject.roles().administrator();
     int successCount = 0;
     JSONArray failures = new JSONArray();
     for (int i = 0; i < array.size(); i++) {
@@ -579,37 +637,63 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
         if (!(array.get(i) instanceof JSONObject)) throw new IllegalArgumentException("items[" + i + "]: expected an Action object; replace this item with a complete definition");
         JSONObject json = array.getJSONObject(i);
         actionId = json.getString("id");
-        Action previous = actionId == null ? null : queryById(actionId);
-        if (previous == null) authorization.requireCreate(subject);
-        else {
-          if (!domainId.equals(previous.getDomainId()))
-            throw new OwnerRefusal("ACTION_NOT_FOUND", langService.get(lang, "Action.notFound"));
-          authorization.requireEdit(subject, previous);
-          var refusal = systemDeletionRefusal(previous, lang);
-          if (refusal != null) throw refusal;
-        }
-        if (!(json.get("function") instanceof JSONObject rawFunction)) throw new IllegalArgumentException("Action.function: expected an embedded Function object");
-        Function parsedFunction = Function.fromInput(rawFunction);
-        Action action = json.to(Action.class);
-        action.setFunction(parsedFunction);
-        Function function = action.getFunction();
-        if (function == null || function.getId() == null) {
-          throw new Exception("Action " + actionId + " has no embedded function");
-        }
-        if (previous != null && Action.STATUS_PUBLISHED.equals(previous.getStatus())
-            && !Objects.equals(previous.getFunction().getCode(), function.getCode()))
-          throw new OwnerRefusal("ACTION_PUBLISHED_FROZEN", langService.get(lang, "Action.publishedIsFrozen"));
-        function.setId(previous == null ? null : previous.getFunction().getId());
-        ActionFunctionAdmission.requireSupported(function, langService, lang);
-        action.setDomainId(domainId);
-        function.setDomainId(domainId);
-        ActionCodeExplanationValidator.requireReady(action);
-        action.setAdopted(true);
-        // A domain transfer preserves the asset's status and records the importer as its reviewer.
-        action.setCreatedBy(previous == null ? importer : previous.getCreatedBy());
-        action.setCoauthorIds(null);
-        action.setReviewedBy(importer);
-        actionDao.saveWithFunction(action, lang);
+        String id = actionId;
+        Supplier<Action> work = () -> {
+          if (id != null) actionDao.lock(id, domainId);
+          Action previous = id == null ? null : queryById(id);
+          if (previous == null) authorization.requireCreate(subject);
+          else {
+            if (!domainId.equals(previous.getDomainId()))
+              throw new OwnerRefusal("ACTION_NOT_FOUND", langService.get(lang, "Action.notFound"));
+            authorization.requireEdit(subject, previous);
+            var refusal = systemDeletionRefusal(previous, lang);
+            if (refusal != null) throw refusal;
+          }
+          Object rawStatus = json.get("status");
+          if (!(rawStatus instanceof String status) || !ActionForm.isStoredStatus(status))
+            throw new OwnerFieldRefusal("ACTION_STATUS_INVALID", "/status", "invalid_option",
+                INVALID_STORED_STATUS + ", received " + JSON.toJSONString(rawStatus));
+          if (!(json.get("function") instanceof JSONObject rawFunction)) throw new IllegalArgumentException("Action.function: expected an embedded Function object");
+          Function parsedFunction = Function.fromInput(rawFunction);
+          Action action = json.to(Action.class);
+          // Copy top-level projected explanation fields into the Function if the export carried them on Action.
+          if (parsedFunction.getCodeSegments() == null && json.get("codeSegments") != null)
+            parsedFunction.setCodeSegments(json.getJSONArray("codeSegments"));
+          if (parsedFunction.getBusinessMeaning() == null && json.get("businessMeaning") != null)
+            parsedFunction.setBusinessMeaning(json.getObject("businessMeaning", BusinessMeaning.class));
+          if (parsedFunction.getCodeHash() == null && json.get("codeHash") != null)
+            parsedFunction.setCodeHash(json.getString("codeHash"));
+          if (parsedFunction.getExplanationVersion() == null && json.get("explanationVersion") != null)
+            parsedFunction.setExplanationVersion(json.getInteger("explanationVersion"));
+          action.setFunction(parsedFunction);
+          if (!trustedImport) clearExplanation(action);
+          Function function = action.getFunction();
+          if (function == null || function.getId() == null) {
+            throw new IllegalArgumentException("Action " + id + " has no embedded function");
+          }
+          ActionFunctionAdmission.requireSupported(function, langService, lang);
+          if (previous != null && Action.STATUS_PUBLISHED.equals(previous.getStatus())
+              && !Objects.equals(FunctionPackage.hash(previous.getFunction().getFiles()),
+                  FunctionPackage.hash(function.getFiles())))
+            throw new OwnerRefusal("ACTION_PUBLISHED_FROZEN", langService.get(lang, "Action.publishedIsFrozen"));
+          function.setId(previous == null ? null : previous.getFunction().getId());
+          action.setDomainId(domainId);
+          function.setDomainId(domainId);
+          if (FunctionDefinitionWriter.hasAnyExplanation(function)) {
+            @SuppressWarnings("unchecked")
+            List<Map<String, Object>> classDefs = adminService == null
+                ? List.of() : (List<Map<String, Object>>) adminService.getJSONRule(domainId).get("classDef");
+            FunctionCodeExplanationValidator.requireReady(function, classDefs);
+          }
+          action.setAdopted(true);
+          // A domain transfer preserves the asset's status and records the importer as its reviewer.
+          action.setCreatedBy(previous == null ? importer : previous.getCreatedBy());
+          action.setCoauthorIds(null);
+          action.setReviewedBy(importer);
+          return actionDao.saveWithFunction(action, lang);
+        };
+        if (store == null) work.get();
+        else store.transaction(work);
         successCount++;
       } catch (ActionAuthorization.Denied denied) {
         throw denied;
@@ -653,8 +737,19 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
         }
       }
     }
+    if (reExplainJobService != null && failures.isEmpty()) {
+      List<String> functionIds = new ArrayList<>();
+      for (Action action : actions) {
+        authorization.requireEdit(subject, action);
+        if (action.getFunction() != null && action.getFunction().getId() != null) {
+          functionIds.add(action.getFunction().getId());
+        }
+      }
+      return reExplainJobService.start(functionIds, missingOnly, user, lang);
+    }
     int successCount = 0;
     int skippedCount = 0;
+    var warnings = new JSONArray();
     for (Action action : actions) {
       String id = action.getId();
       try {
@@ -663,26 +758,24 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
         if (function == null) {
           throw new Exception("Action has no embedded function");
         }
-        String codeHash = CodeHashUtil.sha256(function.getCode());
-        if (missingOnly && ActionCodeExplanationValidator.ready(action)) {
+        String codeHash = FunctionPackage.hash(function.getFiles());
+        if (missingOnly && FunctionPackage.isExplanationReady(function)) {
           skippedCount++;
           continue;
         }
-        boolean written = explainCode(
-            function.getParameters(),
-            function.getCode(),
-            action.getDomainId(),
-            lang,
-            UUID.randomUUID().toString(),
-            (explanation, segments, meaning) ->
-                writeExplanation(id, action.getDomainId(), codeHash, segments, meaning));
-        if (written) successCount++;
+        var explained = explanationService.explainFunction(function, lang);
+        var written = writeExplanation(id, action.getDomainId(), codeHash, explained.codeSegments(),
+            explained.businessMeaning(), explained.sourceAnalysis());
+        var warning = written.warning(id);
+        if (warning != null) warnings.add(warning);
+        if (written.saved()) successCount++;
         else skippedCount++;
       } catch (Exception e) {
         log.error("Failed to re-explain action {}: {}", id, e.getMessage(), e);
         JSONObject failure = new JSONObject();
         failure.put("id", id);
         failure.put("message", e.getMessage());
+        if (e instanceof OwnerRefusal refusal) failure.put("code", refusal.code());
         failures.add(failure);
       }
     }
@@ -690,6 +783,7 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
     ret.put("success", failures.isEmpty());
     ret.put("successCount", successCount);
     ret.put("skippedCount", skippedCount);
+    ret.put("warnings", warnings);
     ret.put("failureCount", failures.size());
     ret.put("failures", failures);
     return ret;
@@ -727,9 +821,16 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
   @Override
   public PythonExecuteResult execute(String id, JSONObject param, String lang, User user, UserDataPermission permission,
       int timeoutMinutes, ExecutionTarget target, ActionPath path, String callerToken) throws Exception {
+    return execute(id, param, lang, user, permission, timeoutMinutes, target, path, callerToken, List.of());
+  }
+
+  @Override
+  public PythonExecuteResult execute(String id, JSONObject param, String lang, User user, UserDataPermission permission,
+      int timeoutMinutes, ExecutionTarget target, ActionPath path, String callerToken,
+      List<ActionExecutionFiles.UploadedFile> uploadedFiles) throws Exception {
     Action action = queryById(id);
     requireExecutable(action, lang, user, target);
-    Object[] o = executeAction(action, param, lang, user, permission, timeoutMinutes, target, null, path, callerToken);
+    Object[] o = executeAction(action, param, lang, user, permission, timeoutMinutes, target, null, path, callerToken, uploadedFiles);
     PythonExecuteResult result = (PythonExecuteResult)o[1];
     if (result.getError() != null && !result.getError().isBlank()) { result.setResult(null); }
     else if (o[0] != null) {
@@ -744,9 +845,14 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
   public PythonExecuteResult executeScheduled(Action action, JSONObject param, String lang, User creator,
       UserDataPermission permission, int timeoutMinutes, UUID runId) throws Exception {
     requireExecutable(action, lang, creator, ExecutionTarget.LIVE);
+    if (Parameter.hasFileParameter(action.getFunction().getParameters())) {
+      PythonExecuteResult result = new PythonExecuteResult();
+      result.setError("Scheduled tasks cannot execute actions with TYPE_FILE parameters");
+      return result;
+    }
     try {
       return (PythonExecuteResult) executeAction(action, param, lang, creator, permission, timeoutMinutes,
-          ExecutionTarget.LIVE, runId, new Standalone(), null)[1];
+          ExecutionTarget.LIVE, runId, new Standalone(), null, List.of())[1];
     } catch (ActionAuthorization.Denied denied) {
       throw denied;
     } catch (OwnerRefusal refusal) {
@@ -757,16 +863,20 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
   }
 
   private Object[] executeAction(Action action, JSONObject param, String lang, User user, UserDataPermission permission,
-      int timeoutMinutes, ExecutionTarget target, UUID runId, ActionPath path, String callerToken) throws Exception {
+      int timeoutMinutes, ExecutionTarget target, UUID runId, ActionPath path, String callerToken,
+      List<ActionExecutionFiles.UploadedFile> uploadedFiles) throws Exception {
     requireActiveWorkflowStep(action, path, target);
+    if (path instanceof WorkflowStep && Parameter.hasFileParameter(action.getFunction().getParameters()))
+      throw new ActionAuthorization.Denied("WORKFLOW_STEP_FORBIDDEN", "Workflow steps do not support TYPE_FILE actions.");
     var admission = authorization.requireExecution(authorization.subject(user), action, path, target);
+    ActionExecutionFiles.verifyNoForgedFileParams(action.getFunction(), param, uploadedFiles, "ACTION_FILE_INVALID");
     Function function = MetricViewBindings.executionWriteFunction(action.getFunction(), param);
     preconditions.requireCallerClasses(action, user.getDomainId(), target);
     checkExecutionTarget(action, param, lang, user, permission, target, admission, path);
     var grant = ActionRuntimeGrant.capture(action, user, param, path);
     List<String> affectedTypes = ActionDefinitionProjector.project(action).getList("affects", String.class);
     Object[] execution = abcProgramService.execute((runId == null ? UUID.randomUUID() : runId).toString(), function, user.getId(), permission, target.testing() ? target.sandboxId() : ServiceConst.NOT_SANDBOX, lang, timeoutMinutes, user.getDomainId(),
-        new ABCProgramService.ExecutionContext(runId, identitySnapshot(user, path), target, grant, callerToken));
+        new ABCProgramService.ExecutionContext(runId, identitySnapshot(user, path), target, grant, callerToken, uploadedFiles));
     PythonExecuteResult result = (PythonExecuteResult) execution[1];
     if (result.getError() == null || result.getError().isBlank()) {
       result.setAffects(affectedTypes == null ? List.of() : affectedTypes);
@@ -967,10 +1077,8 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
       String domainId, String userId, List<String> ids, String status, String lang) {
     if (ids == null || ids.isEmpty())
       throw new OwnerRefusal("ACTION_STATUS_INVALID", "ids: expected at least one action id");
-    if (status == null
-        || !Set.of(Action.STATUS_PENDING_REVIEW, Action.STATUS_PUBLISHED, Action.STATUS_UNUSED)
-            .contains(status))
-      throw new OwnerRefusal("ACTION_STATUS_INVALID", "status: expected PENDING_REVIEW, PUBLISHED or UNUSED");
+    if (!ActionForm.isStoredStatus(status))
+      throw new OwnerRefusal("ACTION_STATUS_INVALID", INVALID_STORED_STATUS);
     var subject = authorization.subject(domainId, userId);
     List<StatusResult> results = new ArrayList<>();
     for (String id : new LinkedHashSet<>(ids)) {
@@ -1003,74 +1111,12 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
     return message;
   }
 
-  @Override
-  public ExplainedDraft explainDraft(String code, List<Parameter> parameters, Owner owner, String lang) {
-    return OntologyGenerationService.asOwner(
-        new SimpleUser(owner.userId(), null, null, true, owner.domainId()),
-        () ->
-            explainCode(
-                parameters,
-                code,
-                owner.domainId(),
-                lang,
-                UUID.randomUUID().toString(),
-                (explanation, segments, meaning) ->
-                    new ExplainedDraft(
-                        segments,
-                        meaning,
-                        explanation.acceptExplanation(
-                            CodeHashUtil.sha256(code),
-                            Action.EXPLANATION_VERSION,
-                            JSONObject.of("codeSegments", segments, "businessMeaning", meaning)))));
-  }
-
-  /**
-   * Fills the explanation of an already assembled draft Action.
-   */
+  /** Fills the explanation of an already assembled draft Action. */
   public void explainForDraft(Action action, String lang) throws Exception {
     Function function = action.getFunction();
-    if (function == null) throw new Exception("The draft has no function");
-    explainCode(
-        function.getParameters(),
-        function.getCode(),
-        action.getDomainId(),
-        lang,
-        UUID.randomUUID().toString(),
-        (explanation, segments, meaning) -> {
-          action.setCodeSegments(segments);
-          action.setBusinessMeaning(meaning);
-          return null;
-        });
-  }
-
-  @FunctionalInterface
-  private interface ExplanationConsumer<T> {
-    T accept(OntologyGenerationService.Generation explanation, JSONArray segments, BusinessMeaning meaning)
-        throws Exception;
-  }
-
-  private <T> T explainCode(
-      List<Parameter> parameters,
-      String code,
-      String domainId,
-      String lang,
-      String businessId,
-      ExplanationConsumer<T> consumer)
-      throws Exception {
-    var schema = generationService.authorizedRule(adminService.getJSONRule(domainId), domainId);
-    String prompt =
-        OntologyGenerationPrompts.getActionCodeExplainerUserMessage(
-            parameters, schema, lang, langService);
-    try (var generation =
-        generationService.generate("explain", businessId, prompt, lang, domainId, code)) {
-      JSONObject result = generation.result();
-      JSONArray segments = ActionCodeExplanationValidator.segments(result);
-      BusinessMeaning meaning = ActionCodeExplanationValidator.businessMeaning(result);
-      return generation.settle(() -> consumer.accept(generation, segments, meaning));
-    } catch (Exception error) {
-      throw new Exception(
-          langService.get(lang, "Action.parseCodeExplainFailed") + ": " + error.getMessage(),
-          error);
-    }
+    if (function == null) throw new IllegalArgumentException("The draft has no function");
+    if (explanationService == null) return;
+    var explained = explanationService.explainFunction(function, lang);
+    setExplanation(action, explained.codeHash(), explained.codeSegments(), explained.businessMeaning(), explained.sourceAnalysis());
   }
 }

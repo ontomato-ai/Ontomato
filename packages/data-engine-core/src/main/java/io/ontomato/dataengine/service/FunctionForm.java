@@ -21,6 +21,16 @@ public final class FunctionForm {
           Parameter.TYPE_NUMBER_ARRAY,
           Parameter.TYPE_TIME_ARRAY);
 
+  private static final List<String> WRITE_PARAMETER_TYPES =
+      List.of(
+          Parameter.TYPE_STRING,
+          Parameter.TYPE_NUMBER,
+          Parameter.TYPE_TIME,
+          Parameter.TYPE_STRING_ARRAY,
+          Parameter.TYPE_NUMBER_ARRAY,
+          Parameter.TYPE_TIME_ARRAY,
+          Parameter.TYPE_FILE);
+
   public static JSONObject defaultValues() {
     return JSONObject.of(
         "name", "",
@@ -34,7 +44,7 @@ public final class FunctionForm {
                 "outKeyRefs", new JSONArray(),
                 "value", new JSONObject(),
                 "classNames", new JSONArray()),
-        "code", "",
+        "files", JSONArray.of(JSONObject.of("path", FunctionPackage.ENTRY_PATH, "content", "")),
         "logic", "");
   }
 
@@ -102,9 +112,20 @@ public final class FunctionForm {
               readOnlyReason,
               null,
               false));
-    } else if (write) {
+    } else {
+      fields.add(
+          PanelFormFields.field(
+              "/files",
+              text(langService, lang, "PanelForm.files"),
+              PanelFormFields.codeFiles(),
+              PanelFormFields.arraySchema(PanelFormFields.schema("object")),
+              true,
+              readOnlyReason != null,
+              readOnlyReason,
+              null,
+              false));
       JSONObject parametersControl =
-          PanelFormFields.objectArray(parameterFields(lang, langService, readOnlyReason), defaultParameter(), null);
+          PanelFormFields.objectArray(parameterFields(lang, langService, readOnlyReason, write), defaultParameter(), null);
       parametersControl.put("presentation", "inline");
       fields.add(
           PanelFormFields.field(
@@ -117,42 +138,31 @@ public final class FunctionForm {
               readOnlyReason,
               null,
               false));
-      fields.add(
-          PanelFormFields.field(
-              "/returnDef/classNames",
-              text(langService, lang, "PanelForm.returnClassNames"),
-              PanelFormFields.stringArray(),
-              PanelFormFields.arraySchema(PanelFormFields.schema("string")),
-              false,
-              readOnlyReason != null,
-              readOnlyReason,
-              null,
-              false));
-    } else {
-      fields.add(
-          PanelFormFields.field(
-              "/queryPackage",
-              text(langService, lang, "PanelForm.queryPackage"),
-              PanelFormFields.code("json"),
-              PanelFormFields.schema("object"),
-              true,
-              readOnlyReason != null,
-              readOnlyReason,
-              null,
-              false));
-      fields.add(
-          PanelFormFields.field(
-              "/returnDef/columnLabels",
-              text(langService, lang, "PanelForm.columnLabels"),
-              PanelFormFields.code("json"),
-              PanelFormFields.schema("object"),
-              false,
-              readOnlyReason != null,
-              readOnlyReason,
-              null,
-              false));
-    }
-    if (!product) {
+      if (write) {
+        fields.add(
+            PanelFormFields.field(
+                "/returnDef/classNames",
+                text(langService, lang, "PanelForm.returnClassNames"),
+                PanelFormFields.stringArray(),
+                PanelFormFields.arraySchema(PanelFormFields.schema("string")),
+                false,
+                readOnlyReason != null,
+                readOnlyReason,
+                null,
+                false));
+      } else {
+        fields.add(
+            PanelFormFields.field(
+                "/returnDef/columnLabels",
+                text(langService, lang, "PanelForm.columnLabels"),
+                PanelFormFields.code("json"),
+                PanelFormFields.schema("object"),
+                false,
+                readOnlyReason != null,
+                readOnlyReason,
+                null,
+                false));
+      }
       fields.add(
           PanelFormFields.field(
               "/logic",
@@ -165,18 +175,6 @@ public final class FunctionForm {
               null,
               false));
     }
-    if (write)
-      fields.add(
-          PanelFormFields.field(
-              "/code",
-              text(langService, lang, "PanelForm.code"),
-              PanelFormFields.code("python"),
-              PanelFormFields.schema("string"),
-              false,
-              readOnlyReason != null,
-              readOnlyReason,
-              null,
-              false));
     return JSONObject.of("fields", fields, "values", values, "errors", errors, "save", save());
   }
 
@@ -194,13 +192,13 @@ public final class FunctionForm {
       if (!(Function.OPERATION_READ.equals(text) || Function.OPERATION_WRITE.equals(text)))
         errors.invalidOption("/operation", "expected OPERATION_READ or OPERATION_WRITE");
     }
+    checkFiles(values.get("files"), errors, "");
+    checkParameters(values.get("parameters"), errors, "", Function.OPERATION_WRITE.equals(operation));
     JSONObject returnDef = errors.objectField(values, "returnDef", "/returnDef");
     if (Function.OPERATION_READ.equals(operation)) {
-      errors.requiredObject(values, "queryPackage", "/queryPackage");
       if (returnDef != null) errors.objectField(returnDef, "columnLabels", "/returnDef/columnLabels");
     } else if (Function.OPERATION_WRITE.equals(operation)) {
       if (returnDef != null) errors.stringArray(returnDef, "classNames", "/returnDef/classNames");
-      checkParameters(values.get("parameters"), errors, "");
     }
     if (!errors.isEmpty()) return errors.list();
     try {
@@ -212,12 +210,33 @@ public final class FunctionForm {
     return errors.list();
   }
 
+  public static void checkFiles(Object raw, PanelFormErrors errors, String prefix) {
+    String path = prefix + "/files";
+    if (raw == null) {
+      errors.required(path, "files is required");
+      return;
+    }
+    try {
+      FunctionPackage.normalize(FunctionPackage.parseFilesInput(raw));
+    } catch (IllegalArgumentException error) {
+      errors.invalidObject(path, error.getMessage());
+    }
+  }
+
   public static void checkParameters(Object raw, PanelFormErrors errors, String prefix) {
+    checkParameters(raw, errors, prefix, false);
+  }
+
+  public static void checkParameters(Object raw, PanelFormErrors errors, String prefix, boolean allowFile) {
     if (raw == null) return;
     if (!(raw instanceof List<?> list)) {
       errors.invalidArray(prefix + "/parameters", "expected an array of parameter definitions");
       return;
     }
+    List<String> allowed = allowFile ? WRITE_PARAMETER_TYPES : PARAMETER_TYPES;
+    String expected = allowFile
+        ? "expected TYPE_STRING, TYPE_NUMBER, TYPE_TIME, TYPE_STRING_ARRAY, TYPE_NUMBER_ARRAY, TYPE_TIME_ARRAY or TYPE_FILE"
+        : "expected TYPE_STRING, TYPE_NUMBER, TYPE_TIME, TYPE_STRING_ARRAY, TYPE_NUMBER_ARRAY or TYPE_TIME_ARRAY";
     for (int i = 0; i < list.size(); i++) {
       Object item = list.get(i);
       if (!(item instanceof Map<?, ?>)) {
@@ -230,15 +249,30 @@ public final class FunctionForm {
       errors.optionalString(parameter, "type", base + "/type");
       errors.optionalString(parameter, "description", base + "/description");
       Object type = parameter.get("type");
-      if (type != null && !(type instanceof String text && PARAMETER_TYPES.contains(text)))
-        errors.invalidOption(
-            base + "/type",
-            "expected TYPE_STRING, TYPE_NUMBER, TYPE_TIME, TYPE_STRING_ARRAY, TYPE_NUMBER_ARRAY or TYPE_TIME_ARRAY");
+      if (type != null && !(type instanceof String text && allowed.contains(text)))
+        errors.invalidOption(base + "/type", expected);
       errors.stringArray(parameter, "classNames", base + "/classNames");
     }
   }
 
+  public static void requireValidParametersForOperation(Function function, String fieldPrefix) {
+    if (function == null || Function.OPERATION_WRITE.equals(function.getOperation())) return;
+    if (Parameter.hasFileParameter(function.getParameters())) {
+      throw new OwnerFieldRefusal(
+          "FUNCTION_PARAMETER_TYPE_UNSUPPORTED",
+          fieldPrefix + "/parameters",
+          "invalid_option",
+          "TYPE_FILE parameters are only supported on write Actions");
+    }
+  }
+
   public static JSONArray parameterFields(String lang, LangService langService, String readOnlyReason) {
+    return parameterFields(lang, langService, readOnlyReason, false);
+  }
+
+  public static JSONArray parameterFields(
+      String lang, LangService langService, String readOnlyReason, boolean allowFile) {
+    List<String> allowed = allowFile ? WRITE_PARAMETER_TYPES : PARAMETER_TYPES;
     JSONArray fields = new JSONArray();
     fields.add(
         PanelFormFields.field(
@@ -255,8 +289,8 @@ public final class FunctionForm {
         PanelFormFields.field(
             "/type",
             text(langService, lang, "PanelForm.parameter.type"),
-            PanelFormFields.select(parameterTypeOptions()),
-            JSONObject.of("type", "string", "enum", JSONArray.of(PARAMETER_TYPES.toArray())),
+            PanelFormFields.select(parameterTypeOptions(allowed, lang, langService)),
+            JSONObject.of("type", "string", "enum", JSONArray.of(allowed.toArray())),
             false,
             readOnlyReason != null,
             readOnlyReason,
@@ -318,17 +352,25 @@ public final class FunctionForm {
     return options;
   }
 
-  private static JSONArray parameterTypeOptions() {
+  private static JSONArray parameterTypeOptions(List<String> types, String lang, LangService langService) {
     JSONArray options = new JSONArray();
-    for (String type : List.of(
-        Parameter.TYPE_STRING,
-        Parameter.TYPE_NUMBER,
-        Parameter.TYPE_TIME,
-        Parameter.TYPE_STRING_ARRAY,
-        Parameter.TYPE_NUMBER_ARRAY,
-        Parameter.TYPE_TIME_ARRAY))
-      options.add(PanelFormFields.option(type, type));
+    for (String type : types)
+      options.add(PanelFormFields.option(type, parameterTypeLabel(type, lang, langService)));
     return options;
+  }
+
+  private static String parameterTypeLabel(String type, String lang, LangService langService) {
+    String key = switch (type) {
+      case Parameter.TYPE_STRING -> "PanelForm.parameter.type.string";
+      case Parameter.TYPE_NUMBER -> "PanelForm.parameter.type.number";
+      case Parameter.TYPE_TIME -> "PanelForm.parameter.type.time";
+      case Parameter.TYPE_STRING_ARRAY -> "PanelForm.parameter.type.stringArray";
+      case Parameter.TYPE_NUMBER_ARRAY -> "PanelForm.parameter.type.numberArray";
+      case Parameter.TYPE_TIME_ARRAY -> "PanelForm.parameter.type.timeArray";
+      case Parameter.TYPE_FILE -> "PanelForm.parameter.type.file";
+      default -> null;
+    };
+    return key == null ? type : text(langService, lang, key);
   }
 
   /**
@@ -357,11 +399,11 @@ public final class FunctionForm {
     properties.put(
         "operation",
         JSONObject.of("type", "string", "enum", JSONArray.of(Function.OPERATION_READ, Function.OPERATION_WRITE)));
-    properties.put("queryPackage", PanelFormFields.schema("object"));
+    properties.put("files", PanelFormFields.arraySchema(PanelFormFields.schema("object")));
     properties.put("returnDef", PanelFormFields.schema("object"));
     properties.put("parameters", PanelFormFields.arraySchema(PanelFormFields.schema("object")));
-    properties.put("code", PanelFormFields.schema("string"));
     properties.put("logic", PanelFormFields.schema("string"));
+    properties.put("explanationRef", PanelFormFields.schema("string"));
     return JSONObject.of(
         "method", "POST",
         "path", "/function/save",

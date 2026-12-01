@@ -39,6 +39,7 @@ class TriggerPanelReadsTest {
   private final UserCredentials credentials = mock(UserCredentials.class);
   private final CapabilityDefinitions definitions = mock(CapabilityDefinitions.class);
   private final TriggerCapabilities capabilities = mock(TriggerCapabilities.class);
+  private final IdentityPrincipalDirectory principalNames = mock(IdentityPrincipalDirectory.class);
   private final TriggerPanelReads reads = new TriggerPanelReads(
       new PlatformTasks(store, identity, null, credentials, null, capabilities, definitions, null));
   private final SubjectContext subject = new SubjectContext(
@@ -115,6 +116,7 @@ class TriggerPanelReadsTest {
       when(task.executor()).thenReturn("admin");
       when(task.updatedAt()).thenReturn(Instant.EPOCH);
     }
+    when(recent.executor()).thenReturn("member-no-name");
     var frequency = object("kind", "daily", "time", "09:00");
     when(paused.definition()).thenReturn(new TaskDefinition("paused", null,
         object("source", object("kind", "schedule"),
@@ -137,11 +139,14 @@ class TriggerPanelReadsTest {
         new TaskStore.RunViews("paused", activeId, null, null, null),
         new TaskStore.RunViews("recent", null, null, null, completed)));
     when(capabilities.names("tenant", List.of(paused, recent))).thenReturn(new TriggerCapabilities.Names(Map.of(), Map.of()));
+    when(principalNames.principalNames("tenant", Set.of("admin", "member-no-name"))).thenReturn(Map.of("admin", "Administrator"));
 
-    var catalogue = reads.triggerPanelCatalogue().handler();
+    var catalogue = reads.triggerPanelCatalogue(principalNames).handler();
     var rows = JSON.valueToTree(catalogue.read(subject, Map.of("status", Trigger.PUBLISHED)));
     assertEquals("paused", rows.at("/0/task/id").asText());
     assertEquals(object("isRunning", true, "needsIntervention", true, "attentionGroup", "issues"), rows.at("/0/attention"));
+    assertEquals("Administrator", rows.at("/0/task/executorName").asText());
+    assertEquals("member-no-name", rows.at("/1/task/executorName").asText());
     assertEquals("results", rows.at("/1/attention/attentionGroup").asText());
     when(store.runViews(List.of("recent"), "admin"))
         .thenReturn(List.of(new TaskStore.RunViews("recent", null, null, null, completed)));

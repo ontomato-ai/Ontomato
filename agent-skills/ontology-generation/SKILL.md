@@ -11,25 +11,32 @@ Run `node <this-skill>/scripts/generation.mjs <command> [arguments]`. The script
 
 | Command | Use |
 | --- | --- |
-| `source [startLine [endLine]]` | Read the exact Action source to explain; line numbers start at 1. Read it in one call. Do not pipe it through `sed`, `head` or `tail`: the command already returns the requested slice, and repeated paging is treated as no progress. |
-| `explain` | Re-run the structured explanation for the current conversation's newest draft from its saved code. Use only when the user asks to refresh/regenerate the right-side definition; it does not change the action code. |
-| `test-package outputs/package.json labels.json` | Test the complete read package, default parameter values and output labels. Plain DSL entries are accepted. |
-| `test outputs/program.py parameters.json` | Action business test only. Read operations use test-package and cannot acquire a write sandbox. |
+| `source [filePath]` | List the source files and their line counts. Supply a path from the list to read that file for explanation. |
+| `explain` | Refresh the structured explanation of the current conversation's newest draft, when the user asks for it. |
+| `test outputs/main.py [supporting files...] --parameters @parameters.json` | Test the exact files and parameter definitions. For a read test, also pass `--column-labels @labels.json`. A single parameterless DSL JSON file is accepted for a read test. |
 | `prepare data.json` | Validate Action sandbox fixture `{objDatas,relDatas,vectorDatas}`; object groups contain className and rows, relationships contain relationName/sourceObjId/targetObjId. |
 | `reset` | Clear the Action sandbox and import the prepared fixture. Repeat before independent Action tests. |
 | `query dsl.json` | Query the Action sandbox to verify side effects. |
 | `helpers` | Return the exact Python helper signatures and parameter rules for the current gate, generated from the single `python/query_runtime.py` source. |
 
-Never put credentials, identity, URLs, local paths or transport parameters in generated business parameter definitions. Python uses protocol `# ontomato-python:2`. Java alone injects the private `query_runtime` helper and execution tk; do not run query programs with local Python. Run `node <this-skill>/scripts/generation.mjs helpers` for Action helper signatures before writing an Action program; read query programs follow the package reference directly. In particular, `query(dsl)` takes one DSL object, not a class name or `where`; `where` belongs only to `update`/`delete`. All test output is already filtered for the current user. For read programs, follow [query packages](references/query-package.md). Use `execute_dsl_file`, keep DSL in declared JSON files and declare only the Python computation fragment. Java derives DSL sources. Reusable filters are parameterized by JSON value bindings. Do not submit a second full sourceAnalysis. Action programs retain their existing source and parameter protocol. Test errors are feedback for correcting the source; a bash success is not a business test receipt.
+Follow [Function files](references/function-package.md). Write `main.py` with
+`# ontomato-python:2` and list every file the function uses. Run `helpers`
+before writing an Action to get the runtime signatures. Use `query_runtime.query(dsl)`
+with one nonempty DSL dictionary for data reads. Only `update` and `delete`
+take a `where` argument. The host supplies authorization and performs the
+business test. Use its test result to correct source and confirm execution.
 
 ## Delivery
 
-Write **one JSON object** to `outputs/result.json`, with the following fields for the current kind. No JSON fences or XML wrappers. This file replaces any earlier instructions about submitting tools or replying with code/labels. There are no submit tools. Read deliveries use `packagePath` under outputs/, plus `columnLabels`; the host collects every declared file from this run and verifies the whole package test. Parameter definitions live in the manifest only. Action deliveries use sourcePath and parameterDefs as before. After the last execution change, test the exact delivered files again; description-only changes need no additional query.
+Write one JSON object to `outputs/result.json`. For an Action, `filePaths`
+lists the exact tested files under `outputs/`, including `outputs/main.py`.
+`parameters` is the same array of definitions used in the test, or `[]` when
+there are no parameters. Retest after changing execution inputs.
 
 | Kind | Result fields |
 | --- | --- |
-| action | `sourcePath`, `parameterDefs` (array), `classNames` (nonempty array), `name`, `logic`, optional `target` ({className, keyParameter}) and optional `submissionCriteria` (`operator`, `conditions`, `unrepresentable`) |
-| explain | `segs`, `operations`, `negativeEffect`, exactly following the explanation schema in the task definition; read source first |
+| action | `filePaths`, `parameters` (array), `classNames` (nonempty array), `name`, `logic`, optional `target` ({className, keyParameter}) and optional `submissionCriteria` (`operator`, `conditions`, `unrepresentable`) |
+| explain | `segs`, `operations`, `negativeEffect` and read-function `outputColumns`, following the explanation schema in the task definition; read source first |
 | describe | `meaning` (the complete program logic), `summary` |
 | quality | `conclusion`, numeric `score`, `fittedQuestion`; preserve the scoring rules in the definition |
 

@@ -224,6 +224,7 @@ class EnvServiceImplVectorTest {
 		assertEquals("photos", attached.get(0).getAttrName());
 		assertEquals("p1", attached.get(0).getObjectId());
 		assertEquals("a red car", attached.get(0).getContent());
+		assertEquals("p1.JPG", attached.get(0).getName());
 		assertEquals("image-bytes", attachedBytes.get(0));
 	}
 

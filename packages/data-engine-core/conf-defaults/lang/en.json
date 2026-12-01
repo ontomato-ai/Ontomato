@@ -228,12 +228,8 @@
     "value": "Follow domain default"
   },
   {
-    "key": "panels.modelSettings.usage.followDefaultNamed",
-    "value": "Follow domain default · {name}"
-  },
-  {
-    "key": "panels.modelSettings.usage.followDefaultLevel",
-    "value": "Domain default level: {level}"
+    "key": "panels.modelSettings.usage.followDefaultCurrent",
+    "value": "Follow domain default ({name} · {level})"
   },
   {
     "key": "panels.modelSettings.usage.reasoningDefault",
@@ -242,6 +238,10 @@
   {
     "key": "panels.modelSettings.usage.reasoningUnavailable",
     "value": "This reasoning level is unavailable for the selected model. Choose another level."
+  },
+  {
+    "key": "panels.modelSettings.usage.followLevelUnavailable",
+    "value": "Following the domain default takes its reasoning level too. Choose a model to set a level."
   },
   {
     "key": "panels.modelSettings.usage.sections.ontologyAgents",
@@ -281,7 +281,7 @@
   },
   {
     "key": "panels.modelSettings.usage.tasks.explain.help",
-    "value": "Explains ontology action code and parameters for reviewers."
+    "value": "Explains function and action code. When left unset, ad-hoc query explanations use the model's lowest reasoning level for speed while saved function explanations use the model default; if summary columns are wrongly masked after switching models, raise the level here."
   },
   {
     "key": "panels.modelSettings.usage.tasks.metric.label",
@@ -545,7 +545,7 @@
   },
   {
     "key": "Action.unsupportedFunction",
-    "value": "Action requires an OPERATION_WRITE Python Function and does not support queryPackage; use MetricView for read-only queries."
+    "value": "Action requires an OPERATION_WRITE Function with a valid file bundle; use MetricView for read-only queries."
   },
   {
     "key": "platformSchedules.form.memberUnavailable",
@@ -646,10 +646,6 @@
   {
     "key": "Abc.notInService",
     "value": "ABC is temporarily unavailable"
-  },
-  {
-    "key": "Auth.register.success",
-    "value": "Authorization activated successfully"
   },
   {
     "key": "Data.query.error",
@@ -1600,6 +1596,14 @@
     "value": "Function referenced by WriteTask cannot be modified or deleted"
   },
   {
+    "key": "Function.explanationRequired",
+    "value": "This function has not been explained for its current files and cannot be executed."
+  },
+  {
+    "key": "Function.publishedNeedsExplanation",
+    "value": "Published functions and metrics require a verified code explanation before saving."
+  },
+  {
     "key": "MetricView.notGenerated",
     "value": "MetricView not generated"
   },
@@ -1688,8 +1692,8 @@
     "value": "Function name"
   },
   {
-    "key": "PanelForm.queryPackage",
-    "value": "Query package"
+    "key": "PanelForm.files",
+    "value": "Files"
   },
   {
     "key": "PanelForm.columnLabels",
@@ -1730,6 +1734,34 @@
   {
     "key": "PanelForm.parameter.type",
     "value": "Type"
+  },
+  {
+    "key": "PanelForm.parameter.type.string",
+    "value": "String"
+  },
+  {
+    "key": "PanelForm.parameter.type.number",
+    "value": "Number"
+  },
+  {
+    "key": "PanelForm.parameter.type.time",
+    "value": "Time"
+  },
+  {
+    "key": "PanelForm.parameter.type.stringArray",
+    "value": "String array"
+  },
+  {
+    "key": "PanelForm.parameter.type.numberArray",
+    "value": "Number array"
+  },
+  {
+    "key": "PanelForm.parameter.type.timeArray",
+    "value": "Time array"
+  },
+  {
+    "key": "PanelForm.parameter.type.file",
+    "value": "File"
   },
   {
     "key": "PanelForm.parameter.description",
@@ -1966,10 +1998,6 @@
   {
     "key": "Authoring.parameterDefsRequired",
     "value": "parameterDefs are required"
-  },
-  {
-    "key": "Authoring.queryPackageNotTested",
-    "value": "This definition does not test query packages"
   },
   {
     "key": "Authoring.businessTestRequired",

@@ -3,11 +3,8 @@ package io.ontomato.dataengine.controller;
 import io.ontomato.dataengine.service.authorization.ManagementRequestAccess.Owned;
 
 import io.ontomato.dataengine.bean.function.Function;
+import io.ontomato.dataengine.bean.function.Parameter;
 
-import java.io.File;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.time.Instant;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeFormatterBuilder;
@@ -17,7 +14,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
-import java.util.UUID;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
@@ -48,6 +44,7 @@ import io.ontomato.dataengine.config.BusinessConfig;
 import io.ontomato.dataengine.config.ControllerConst;
 import io.ontomato.dataengine.core.bean.User;
 import io.ontomato.dataengine.security.CaseExecutionGuard;
+import io.ontomato.dataengine.service.ActionExecutionFiles;
 import io.ontomato.dataengine.service.ActionForm;
 import io.ontomato.dataengine.service.ActionPreconditionService.CallerScopeDenied;
 import io.ontomato.dataengine.service.ActionService;
@@ -62,6 +59,7 @@ import io.ontomato.dataengine.service.PreviewExecution;
 import io.ontomato.dataengine.service.SandboxPermissionPresentation;
 import io.ontomato.dataengine.service.SubjectDirectory;
 import io.ontomato.dataengine.service.agent.ActionCreationService;
+import io.ontomato.dataengine.service.agent.OntologyAgentAccess;
 import io.ontomato.dataengine.service.impl.ActionDraftService;
 import io.ontomato.dataengine.service.BusinessConfigService;
 import io.ontomato.dataengine.service.CapabilityGrantLookup.Admission;
@@ -445,6 +443,24 @@ public class ActionController {
 	}
 
 	@Bean
+	WorkbenchPanelRead actionPanelTrialInput() {
+		return new WorkbenchPanelRead("platform:Action", "trialInput", (subject, parameters) -> {
+			String domain = subject.identity().domainId();
+			Action action = ownedAction((String) parameters.get("primaryKey"), domain);
+			if (action == null) return null;
+			authorization.requireDefinition(subject, action);
+			Function function = action.getFunction();
+			List<JSONObject> paramDefs = function == null || function.getParameters() == null
+					? List.of()
+					: function.getParameters().stream()
+							.map(parameter -> JSONObject.of("name", parameter.getName(), "type", parameter.getType(),
+									"description", parameter.getDescription()))
+							.toList();
+			return JSONObject.of("parameters", paramDefs, "maxFileBytes", ActionExecutionFiles.MAX_FILE_BYTES);
+		});
+	}
+
+	@Bean
 	WorkbenchPanelRead actionPanelDefinition() {
 		return actionDefinitionPanelRead("definition", (action, lang) -> action.get("definition"));
 	}
@@ -559,6 +575,9 @@ public class ActionController {
 							"description", parameter.getDescription())).toList();
 			var payload = JSONObject.of("id", action.getId(), "name", action.getName(), "target", target,
 					"function", JSONObject.of("parameters", parametersForDisplay));
+			if (Parameter.hasFileParameter(action.getFunction().getParameters())) {
+				payload.put("maxFileBytes", ActionExecutionFiles.MAX_FILE_BYTES);
+			}
 			return JSONObject.of("status", "forbidden", "code", refusal.code(), "error", refusal.getMessage(), "payload", payload);
 		}
 		var definition = executionDefinition(action);
@@ -667,8 +686,14 @@ public class ActionController {
 
 	private ObjectNode actionExplanation(ObjectNode action) {
 		var explanation = objectMapper.createObjectNode();
-		var code = action.path("function").path("code");
-		if (!code.isMissingNode() && !code.isNull()) explanation.set("code", code);
+		var function = action.path("function");
+		var files = function.path("files");
+		if (files.isArray() && !files.isEmpty()) {
+			explanation.set("files", files);
+			if (files.size() == 1 && files.get(0).hasNonNull("content")) {
+				explanation.set("code", files.get(0).get("content"));
+			}
+		}
 		for (String key : List.of("codeHash", "explanationVersion", "businessMeaning"))
 			if (action.hasNonNull(key)) explanation.set(key, action.get(key));
 		if (action.hasNonNull("codeSegments")) explanation.set("codeSegments", action.get("codeSegments"));
@@ -732,11 +757,18 @@ public class ActionController {
 
     static JSONObject executionDefinition(Action action) {
         var function = action.getFunction();
-        return JSONObject.of("id", action.getId(), "name", action.getName(), "target", action.getTarget(),
+        boolean hasFileParam = function != null && Parameter.hasFileParameter(function.getParameters());
+        JSONObject def = JSONObject.of("id", action.getId(), "name", action.getName(), "target", action.getTarget(),
                 "status", action.getStatus(), "description", action.getDescription(),
                 "codeHash", action.getCodeHash(), "approvalMode", action.getApprovalMode(),
+                "agentAvailable", !hasFileParam,
                 "definition", JSONObject.of("affects", action.getDefinition().get("affects")),
                 "function", function == null ? null : JSONObject.of("parameters", function.getParameters()));
+        if (hasFileParam) {
+            def.put("maxFileBytes", ActionExecutionFiles.MAX_FILE_BYTES);
+            def.put("agentUnavailableReason", ActionExecutionFiles.AGENT_UNAVAILABLE_REASON);
+        }
+        return def;
     }
 
 	@org.springframework.beans.factory.annotation.Autowired
@@ -850,12 +882,19 @@ public class ActionController {
 		}
 	}
 
+	private static final long MAX_IMPORT_FILE_BYTES = 10L * 1024L * 1024L;
+
 	@PostMapping("/action/import")
 	@ResponseBody
 	public JSONObject importActions(@RequestHeader(value = ControllerConst.LANG_HEADER_KEY, required = false) String lang,
 			@RequestParam("file") MultipartFile file) {
 		JSONObject ret = new JSONObject();
 		try {
+			if (file.getSize() > MAX_IMPORT_FILE_BYTES) {
+				ret.put("success", false);
+				ret.put("message", "File size exceeds 10MB limit");
+				return ret;
+			}
 			ret = actionService.importActions(file.getBytes(), lang);
 		} catch (Exception e) {
             if (e instanceof ActionAuthorization.Denied denied) throw denied;
@@ -885,6 +924,7 @@ public class ActionController {
                 if (!Action.STATUS_PUBLISHED.equals(action.getStatus()) || action.getFunction() == null
                         || !authorization.standalone(subject, action, ExecutionTarget.LIVE).admitted()) continue;
                 JSONObject actionDef = new JSONObject();
+                boolean hasFileParam = Parameter.hasFileParameter(action.getFunction().getParameters());
 				actionDef.put("id", action.getId());
 				actionDef.put("name", action.getName());
                 actionDef.put("description", action.getDescription());
@@ -892,6 +932,11 @@ public class ActionController {
 				actionDef.put("parameters", action.getFunction().getParameters());
 				actionDef.put("returnDef", action.getFunction().getReturnDef());
 				actionDef.put("definition", JSONObject.of("affects", action.getDefinition().get("affects")));
+                actionDef.put("agentAvailable", !hasFileParam);
+                if (hasFileParam) {
+                    actionDef.put("maxFileBytes", ActionExecutionFiles.MAX_FILE_BYTES);
+                    actionDef.put("agentUnavailableReason", ActionExecutionFiles.AGENT_UNAVAILABLE_REASON);
+                }
 				actionDefs.add(actionDef);
 			}
 			ret.put("success", true);
@@ -935,7 +980,7 @@ public class ActionController {
 		return ret;
 	}
 
-	@PostMapping("/action/trial")
+	@PostMapping(value = "/action/trial", consumes = "!" + MediaType.MULTIPART_FORM_DATA_VALUE)
 	public JSONObject trial(@RequestHeader(value = ControllerConst.LANG_HEADER_KEY, defaultValue = "en") String lang,
 			jakarta.servlet.http.HttpServletRequest executionRequest,
 			@RequestBody JSONObject param) {
@@ -946,7 +991,13 @@ public class ActionController {
 			JSONObject sample = trialObject(param, "sample");
 			JSONObject parameters = trialObject(param, "parameters");
 			User user = SystemUtils.getCurUser();
-			ret.put("data", actionTrials.trialSavedAction(id, sample, parameters, lang, user,
+			Action action = ownedAction(id, user.getDomainId());
+			JSONObject preparedParams = parameters;
+			if (action != null && action.getFunction() != null) {
+				preparedParams = ActionExecutionFiles.prepare(
+						action.getFunction(), parameters, null, List.of(), "ACTION_TRIAL_INVALID").params();
+			}
+			ret.put("data", actionTrials.trialSavedAction(id, sample, preparedParams, lang, user,
 					identityService.getCurrentUserDataPermission(), executionTimeout(user),
 					callerToken(executionRequest)));
 			ret.put("success", true);
@@ -959,6 +1010,61 @@ public class ActionController {
 			ret.put("message", e.getMessage());
 		}
 		return ret;
+	}
+
+	@PostMapping(value = "/action/trial", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+	public JSONObject trialMultipart(
+			@RequestHeader(value = ControllerConst.LANG_HEADER_KEY, defaultValue = "en") String lang,
+			jakarta.servlet.http.HttpServletRequest executionRequest,
+			@RequestParam("id") String id,
+			@RequestParam(value = "sample", required = false) String sampleJson,
+			@RequestParam(value = "parameters", required = false) String parametersJson,
+			@RequestParam(value = "fileMap", required = false) String fileMapJson,
+			@RequestParam(value = "file", required = false) List<MultipartFile> files) {
+		JSONObject ret = new JSONObject();
+		try {
+			if (id == null || id.isBlank())
+				throw new OwnerRefusal("ACTION_TRIAL_INVALID", "id: expected a nonempty action id");
+			JSONObject sample = parseTrialJsonObject(sampleJson, "sample");
+			JSONObject parameters = parseTrialJsonObject(parametersJson, "parameters");
+			User user = SystemUtils.getCurUser();
+			Action action = ownedAction(id, user.getDomainId());
+			if (action == null)
+				throw new OwnerRefusal("ACTION_NOT_FOUND", langService.get(lang, "Action.notFound"));
+			if (action.getFunction() == null)
+				throw new OwnerRefusal("ACTION_TRIAL_INVALID", langService.get(lang, "Action.functionMissing"));
+			ActionExecutionFiles.Prepared prepared = ActionExecutionFiles.prepare(
+					action.getFunction(), parameters, fileMapJson, files, "ACTION_TRIAL_INVALID");
+			ret.put("data", prepared.files().isEmpty()
+					? actionTrials.trialSavedAction(id, sample, prepared.params(), lang, user,
+							identityService.getCurrentUserDataPermission(), executionTimeout(user),
+							callerToken(executionRequest))
+					: actionTrials.trialSavedAction(id, sample, prepared.params(), lang, user,
+							identityService.getCurrentUserDataPermission(), executionTimeout(user),
+							callerToken(executionRequest), prepared.files()));
+			ret.put("success", true);
+		} catch (OwnerRefusal e) {
+            if (e instanceof ActionAuthorization.Denied denied) throw denied;
+			e.writeTo(ret);
+		} catch (Exception e) {
+			log.error(e.getMessage(), e);
+			ret.put("success", false);
+			ret.put("message", e.getMessage());
+		}
+		return ret;
+	}
+
+	private static JSONObject parseTrialJsonObject(String raw, String field) {
+		if (raw == null || raw.isBlank()) return null;
+		Object parsed;
+		try {
+			parsed = com.alibaba.fastjson2.JSON.parse(raw);
+		} catch (RuntimeException error) {
+			throw new OwnerRefusal("ACTION_TRIAL_INVALID", field + ": expected a JSON object");
+		}
+		if (!(parsed instanceof JSONObject obj))
+			throw new OwnerRefusal("ACTION_TRIAL_INVALID", field + ": expected an object");
+		return obj;
 	}
 
 	private static JSONObject trialObject(JSONObject body, String field) {
@@ -978,38 +1084,40 @@ public class ActionController {
     		jakarta.servlet.http.HttpServletRequest executionRequest,
     		@RequestParam("id") String id,
     		@RequestParam("param") String paramJson,
+    		@RequestParam(value = "fileMap", required = false) String fileMapJson,
     		@RequestParam(value = "file", required = false) List<MultipartFile> files) {
 		JSONObject ret = new JSONObject();
-		List<Path> tempFiles = new ArrayList<Path>();
 		PreviewExecution.refuseActionExecution(executionRequest);
 		try {
 			UserDataPermission curUserDataPermission = identityService.getCurrentUserDataPermission();
 	    	User user = SystemUtils.getCurUser();
 			var path = caseExecutionGuard.resolve(executionRequest, id, paramJson, user);
-            if (path instanceof WorkflowStep && files != null && !files.isEmpty())
+			boolean hasUploads = (files != null && !files.isEmpty()) || (fileMapJson != null && !fileMapJson.isBlank());
+            if (path instanceof WorkflowStep && hasUploads)
                 throw new ActionAuthorization.Denied("WORKFLOW_STEP_FORBIDDEN", "Workflow steps do not accept uploaded files.");
-			JSONObject p = JSONObject.parseObject(paramJson);
-			if (files != null && !files.isEmpty()) {
-				for (String key : p.keySet()) {
-					Object value = p.get(key);
-					if (value instanceof JSONObject) {
-						JSONObject vectorValue = (JSONObject) value;
-						String uploadFile = vectorValue.getString("uploadFile");
-						if (uploadFile != null && !"".equals(uploadFile.trim())) {
-							int idx = Integer.parseInt(uploadFile.trim());
-							MultipartFile file = files.get(idx);
-							Path saved = saveTempFile(file);
-							tempFiles.add(saved);
-							vectorValue.put("uploadFilePath", saved.toAbsolutePath().toString());
-							vectorValue.remove("uploadFile");
-						}
-					}
-				}
+			Action action = ownedAction(id, user.getDomainId());
+			boolean agentExecution = executionRequest.getHeader(OntologyAgentAccess.AGENT_EXECUTION_HEADER) != null;
+			if (agentExecution && (hasUploads
+					|| (action != null && action.getFunction() != null
+							&& Parameter.hasFileParameter(action.getFunction().getParameters())))) {
+				throw new OwnerRefusal("AGENT_UPLOAD_UNSUPPORTED", ActionExecutionFiles.AGENT_UNAVAILABLE_REASON);
+			}
+			JSONObject p = paramJson == null || paramJson.isBlank() ? new JSONObject() : JSONObject.parseObject(paramJson);
+			List<ActionExecutionFiles.UploadedFile> uploadedFiles = List.of();
+			if (action != null && action.getFunction() != null) {
+				ActionExecutionFiles.Prepared prepared = ActionExecutionFiles.prepare(
+						action.getFunction(), p, fileMapJson, files, "ACTION_FILE_INVALID");
+				p = prepared.params();
+				uploadedFiles = prepared.files();
+			} else if (hasUploads) {
+				throw new OwnerRefusal("ACTION_NOT_FOUND", langService.get(lang, "Action.notFound"));
 			}
 			int timeoutMinutes = executionTimeout(user);
-			PythonExecuteResult result = actionService.execute(id, p, lang, user, curUserDataPermission, timeoutMinutes,
-				agentExecutionScope.target(executionRequest,user,curUserDataPermission,ExecutionTarget.LIVE), path,
-				callerToken(executionRequest));
+			var target = agentExecutionScope.target(executionRequest, user, curUserDataPermission, ExecutionTarget.LIVE);
+			String token = callerToken(executionRequest);
+			PythonExecuteResult result = uploadedFiles.isEmpty()
+					? actionService.execute(id, p, lang, user, curUserDataPermission, timeoutMinutes, target, path, token)
+					: actionService.execute(id, p, lang, user, curUserDataPermission, timeoutMinutes, target, path, token, uploadedFiles);
 			if (result.getError() != null && !"".equals(result.getError().trim())) {
 				throw new Exception(result.getError());
 			}
@@ -1027,15 +1135,6 @@ public class ActionController {
                 ret.put("code", 403);
             }
             io.ontomato.dataengine.service.ExecutionTarget.failure(ret,e);
-		} finally {
-			for (Path tempFile : tempFiles) {
-				try {
-					Files.deleteIfExists(tempFile);
-				} catch (Exception e) {
-            if (e instanceof ActionAuthorization.Denied denied) throw denied;
-					log.error(e.getMessage(), e);
-				}
-			}
 		}
 		return ret;
 	}
@@ -1048,15 +1147,6 @@ public class ActionController {
 				token = authorization.substring(7);
 		}
 		return token == null || token.isBlank() ? null : token.trim();
-	}
-	
-	private Path saveTempFile(MultipartFile file) throws Exception {
-		File dir = new File("conf/abcProgramWorkspaces/");
-		dir.mkdirs();
-		String name = UUID.randomUUID().toString() + "_" + file.getOriginalFilename();
-		Path saved = Paths.get(dir.getPath(), name);
-		Files.copy(file.getInputStream(), saved);
-		return saved;
 	}
 
 	/** The action's creator and reviewer ids become the names a reader sees; a missing subject stays null. */

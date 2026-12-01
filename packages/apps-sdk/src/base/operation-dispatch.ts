@@ -5,6 +5,7 @@ import type { BatchItemOperationOutcome, PanelHumanOperationDispatchResponse } f
 import type { PanelManifest, PanelOperationCall } from "@ontomato/contracts/panel-manifest";
 import type { PanelOwnerOperationDescriptor, PanelReadOperationResult } from "@ontomato/contracts/panel-operations";
 import type { PanelFormValues } from "@ontomato/contracts/panel-projection";
+import { readPanelUploadInput, writePanelUploadInput } from "@ontomato/contracts/panel-upload";
 import { slotInputState, type PanelContext, type ProjectionSlot } from "../panel/context";
 import type { PanelFormAdapters } from "../panel/forms";
 import {
@@ -20,6 +21,7 @@ import {
   type SubmissionEvaluator,
 } from "../panel/operation-binding";
 import type { PanelMemberContext } from "../panel/member";
+import { stageOperationUploads } from "../panel/operation-uploads";
 import { readOperationInput } from "../panel/read-operation-input";
 import { stateObject, stateObjects, type PanelFieldValue } from "../panel/state";
 import {
@@ -146,8 +148,8 @@ export function resolveBoundOperationParams(
 }
 
 /**
- * Editable parameter fields declared by the owner's `inputSchema.properties`.
- * Absent for file-upload actions, draft/readOperationInputs-bound reads, and keys already bound by `operation.params`.
+ * Editable parameter fields declared by the owner's `inputSchema.properties` (including declared `uploads`).
+ * Absent for draft/readOperationInputs-bound reads, draft-bound writes, and keys already bound by `operation.params`.
  */
 export function resolveOperationInputFields(
   panel: PanelContext | null,
@@ -155,13 +157,13 @@ export function resolveOperationInputFields(
   operationName: string,
   descriptor: PanelOwnerOperationDescriptor | null,
 ): readonly OperationInputField[] {
-  if (!panel || !slot || !descriptor || descriptor.upload) return [];
+  if (!panel || !slot || !descriptor) return [];
   const hasDeclaredReadInputs = panel.manifest.members[slot.slot]?.readOperationInputs?.[operationName] !== undefined;
   if (descriptor.effect === "read" && (descriptor.target.source === "draft" || hasDeclaredReadInputs)) return [];
   const hasDeclaredDraft = panel.manifest.members[slot.slot]?.operationDrafts?.[operationName] !== undefined;
   if (descriptor.effect === "write" && hasDeclaredDraft) return [];
   const boundParams = new Set(Object.keys(slot.projection.operations?.[operationName]?.params ?? {}));
-  return operationInputFields(descriptor.inputSchema, boundParams, descriptor.secretFields);
+  return operationInputFields(descriptor.inputSchema, boundParams, descriptor.secretFields, descriptor.uploads);
 }
 
 /**
@@ -169,14 +171,21 @@ export function resolveOperationInputFields(
  * Parameters sourced from form fields, fixed literals, or state/input wirings are excluded.
  */
 export function filterAllowedOperationInput(
-  input: Readonly<Record<string, RuntimeJsonValue>> | undefined,
+  input: Readonly<Record<string, unknown>> | undefined,
   fields: readonly OperationInputField[],
-): Record<string, RuntimeJsonValue> {
+): Record<string, unknown> {
   if (!input) return {};
-  const allowed = new Set(fields.map((field) => field.name));
-  const filtered: Record<string, RuntimeJsonValue> = {};
-  for (const [key, value] of Object.entries(input)) {
-    if (allowed.has(key) && value !== undefined) filtered[key] = value;
+  let filtered: Record<string, unknown> = {};
+  for (const field of fields) {
+    if (field.inputPointer) {
+      const nested = readPanelUploadInput(input as Record<string, unknown>, field.inputPointer);
+      const value = nested !== undefined ? nested : input[field.name];
+      if (value !== undefined) {
+        filtered = writePanelUploadInput(filtered, field.inputPointer, value);
+      }
+    } else if (Object.hasOwn(input, field.name) && input[field.name] !== undefined) {
+      filtered[field.name] = input[field.name];
+    }
   }
   return filtered;
 }
@@ -207,14 +216,14 @@ export interface OperationRunner {
   readonly pendingInputFields: ComputedRef<readonly OperationInputField[]>;
   said(outcome: SingleOperationOutcome): string;
   trigger(operationName: string, descriptor: PanelOwnerOperationDescriptor): void;
-  confirmInput(providedInput: Record<string, RuntimeJsonValue>): Promise<void>;
+  confirmInput(providedInput: Record<string, unknown>): Promise<void>;
   run(
     operationName: string,
     descriptor: PanelOwnerOperationDescriptor,
-    providedInput?: Record<string, RuntimeJsonValue>,
+    providedInput?: Record<string, unknown>,
     agentContext?: PanelAgentActionContext,
   ): Promise<"executed" | "cancelled" | "skipped">;
-  runWrite(name: string, descriptor: PanelOwnerOperationDescriptor, input: Readonly<Record<string, RuntimeJsonValue>>): Promise<PanelWriteResult>;
+  runWrite(name: string, descriptor: PanelOwnerOperationDescriptor, input: Readonly<Record<string, unknown>>): Promise<PanelWriteResult>;
   reset(): void;
 }
 
@@ -223,6 +232,13 @@ export const agentOperationSecretRefusal = {
   reason: "validation_failed",
   code: "PANEL_SECRET_HUMAN_INPUT_REQUIRED",
   message: "Ask the user to enter secret values on the page.",
+} as const;
+
+export const agentOperationUploadRefusal = {
+  ok: false,
+  reason: "validation_failed",
+  code: "AGENT_UPLOAD_UNSUPPORTED",
+  message: "File uploads must be chosen by the user on the page.",
 } as const;
 
 /**
@@ -235,6 +251,7 @@ export function useOperationRunner(options: {
   slot: () => ProjectionSlot | null;
   member: () => PanelMemberContext | null;
   t: OperationTranslator;
+  locale?: () => string | undefined;
   /** Checks whether the mounted UI entry (button or overflow item) is still visible and enabled. */
   isEntryAvailable?: (operationName: string) => { readonly ok: true } | { readonly ok: false; readonly message: string };
   notifySuccess?: () => boolean;
@@ -291,7 +308,7 @@ export function useOperationRunner(options: {
     void run(operationName, descriptor, {});
   }
 
-  async function confirmInput(providedInput: Record<string, RuntimeJsonValue>) {
+  async function confirmInput(providedInput: Record<string, unknown>) {
     const operationName = pendingOperation.value;
     const descriptor = pendingDescriptor.value;
     if (!operationName || !descriptor) return;
@@ -301,7 +318,7 @@ export function useOperationRunner(options: {
   async function execute(
     operationName: string,
     descriptor: PanelOwnerOperationDescriptor,
-    providedInput: Readonly<Record<string, RuntimeJsonValue>> = {},
+    providedInput: Readonly<Record<string, unknown>> = {},
     agentContext?: PanelAgentActionContext,
   ): Promise<"executed" | "skipped" | PanelWriteResult> {
     const panel = options.panel();
@@ -319,12 +336,24 @@ export function useOperationRunner(options: {
     read.value = null;
     receipt.value = null;
     try {
+      if (agentContext && descriptor.uploads?.length) {
+        throw new Error(agentOperationUploadRefusal.message);
+      }
       const boundInput = resolveBoundOperationParams(slot, member, operationName);
       const allowedFields = resolveOperationInputFields(panel, slot, operationName, descriptor);
       const filteredProvided = filterAllowedOperationInput(providedInput, allowedFields);
-      const effectiveInput: Record<string, RuntimeJsonValue> = isActionValuesEnvelope(descriptor.inputSchema)
+      const rawEffectiveInput: Record<string, unknown> = isActionValuesEnvelope(descriptor.inputSchema)
         ? wrapActionOperationInput(descriptor.inputSchema, boundInput, filteredProvided)
         : { ...filteredProvided, ...boundInput };
+      const { input: effectiveInput } = await stageOperationUploads({
+        stager: panel.instance,
+        operationId,
+        descriptor,
+        input: rawEffectiveInput,
+        target: targetInfo.target,
+        locale: options.locale?.(),
+        t: options.t,
+      });
 
       if (descriptor.effect === "read") {
         const { target: owned } = descriptor;
@@ -451,9 +480,9 @@ export function useOperationRunner(options: {
         const liveBoundInput = resolveBoundOperationParams(currentSlot, currentMember, operationName);
         const liveAllowedFields = resolveOperationInputFields(currentPanel, currentSlot, operationName, liveDescriptor);
         const liveFilteredProvided = filterAllowedOperationInput(providedInput, liveAllowedFields);
-        const liveEffectiveInput: Record<string, RuntimeJsonValue> = isActionValuesEnvelope(liveDescriptor.inputSchema)
+        const liveEffectiveInput = (isActionValuesEnvelope(liveDescriptor.inputSchema)
           ? wrapActionOperationInput(liveDescriptor.inputSchema, liveBoundInput, liveFilteredProvided)
-          : { ...liveFilteredProvided, ...liveBoundInput };
+          : { ...liveFilteredProvided, ...liveBoundInput }) as Record<string, RuntimeJsonValue>;
         return {
           ok: true,
           instanceId: currentPanel.instance.instanceId,
@@ -551,7 +580,7 @@ export function useOperationRunner(options: {
     return typeof result === "string" ? result : result.decision === "cancel" ? "cancelled" : "executed";
   }
 
-  async function runWrite(name: string, descriptor: PanelOwnerOperationDescriptor, input: Readonly<Record<string, RuntimeJsonValue>>) {
+  async function runWrite(name: string, descriptor: PanelOwnerOperationDescriptor, input: Readonly<Record<string, unknown>>) {
     const result = await execute(name, descriptor, input);
     if (typeof result !== "string") return result;
     if (result === "skipped") throw new Error(`Operation '${name}' could not start.`);

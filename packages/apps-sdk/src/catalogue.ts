@@ -131,7 +131,7 @@ const components: readonly ComponentMetadata[] = [
     role: "control",
     group: "conversation",
     meaning:
-      "Displays the selected agent's conversation. Bind candidates to AgentDefinition.conversationCandidates and history, reply, taskSnapshot, taskProcess and runArtifacts to the selected AgentSession. The member's agent declaration supplies the initial selection. The optional agentKind input requests an agent from the registered candidates. A supplied agentId takes precedence even when that ID is unavailable. Bind the draft input and output to the same string state to prefill and observe the current composer text. The read-only cancelRunId identifies the run that the selected session can stop; offer a stop action only when it has a value. For an additional composer, contextSuffix supplies { sessionId, suffix } from the same member; append a nonempty suffix after a blank line only for the matching session. Bind createSession to the selected agent, and send, answer and cancel to the selected session. Session and agent IDs support reopening a conversation. Set sessionApplicationId to admit requested session IDs against their registered history before opening. Artifact identifies the selected file for AgentArtifactPreview. Use the projection ref to call component.requestArtifactAction(message) to request an artifact action in the open session; it requires acceptance of a new run. A custom conversation component can call useAgentSessionReader() from @ontomato/sdk/chat during setup to use the same history and reply reader as AgentChat. Its member must declare the sessionTarget input and both history and reply reads. Setup reports the name of any missing declaration. The reader exposes history and reply values with separate historyState and replyState. Call refreshTail() for a manual refresh or pass the original successful member operation receipt to follow its run. Calls within one member share their observation. The component claims the page composer while mounted. sessionContext supplies the creation context.",
+      "Displays the selected agent's conversation. Bind candidates to AgentDefinition.conversationCandidates and history, reply, taskSnapshot, taskProcess and runArtifacts to the selected AgentSession. The member's agent declaration supplies the initial selection. The optional agentKind input requests an agent from the registered candidates. A supplied agentId takes precedence even when that ID is unavailable. Bind the draft input and output to the same string state to prefill and observe the current composer text. The read-only cancelRunId identifies the run that the selected session can stop; offer a stop action only when it has a value. For an additional composer, contextSuffix supplies { sessionId, suffix } from the same member; append a nonempty suffix after a blank line only for the matching session. Bind createSession to the selected agent, and send, answer and cancel to the selected session. Session and agent IDs support reopening a conversation. Set sessionApplicationId to admit requested session IDs against their registered history before opening. Artifact identifies the selected file for AgentArtifactPreview. Enable resultActions for reply delivery buttons; declare downloadReportPdf and createReportDashboard operations against sessionTarget for PDF export and saved dashboards from report, dataset or chart artifacts. PPT requests use the existing session send operation. Use the projection ref to call component.requestArtifactAction(message) to request an artifact action in the open session; it requires acceptance of a new run. A custom conversation component can call useAgentSessionReader() from @ontomato/sdk/chat during setup to use the same history and reply reader as AgentChat. Its member must declare the sessionTarget input and both history and reply reads. Setup reports the name of any missing declaration. The reader exposes history and reply values with separate historyState and replyState. Call refreshTail() for a manual refresh or pass the original successful member operation receipt to follow its run. Calls within one member share their observation. The component claims the page composer while mounted. sessionContext supplies the creation context.",
     effects: "Creates conversations and sends, answers or cancels through the member's registered operations. Reads and operations use the current reader's permissions.",
     bindsElement: ["PlatformObjectType:platform:AgentDefinition", "PlatformObjectType:platform:AgentSession"],
     data: {
@@ -167,7 +167,7 @@ const components: readonly ComponentMetadata[] = [
       contextSuffix: { kind: "json" },
     },
     configProps: [
-      "showHeader", "placeholderKey", "sessionContext", "sessionApplicationId", "collapsed", "greeting", "greetingKey", "description",
+      "showHeader", "resultActions", "placeholderKey", "placeholder", "sessionContext", "sessionApplicationId", "collapsed", "greeting", "greetingKey", "description",
       "descriptionKey", "feedback", "customInput", "artifactRenderers", "inlineArtifactAlreadyShown",
     ],
     parts: [
@@ -452,7 +452,7 @@ const components: readonly ComponentMetadata[] = [
     configProps: [
       "fixedFields", "initialValues", "layout", "labelPosition", "labelWidth", "actions", "presentation", "groups", "cardColumns",
       "activeGroup", "allowStepJump", "unassignedFields", "showToc", "columns", "showChangeSummary", "emptyText",
-      "changeSummaryTitle", "persistDraft", "unsavedSwitchMode",
+      "changeSummaryTitle", "persistDraft", "unsavedSwitchMode", "disabled",
     ],
   }),
   defineComponentMeta({
@@ -516,12 +516,12 @@ const components: readonly ComponentMetadata[] = [
     role: "control",
     group: "action",
     meaning:
-      "Validates, uploads and runs a declared file-upload operation on the file the reader picks; use for file imports.\n\n- The operation is the projection's and its owner must declare an upload: the control checks the picked file's kind and size against that declaration, uploads it, and runs the operation once with it. When the owner marks the operation unavailable, the trigger stays disabled and shows the owner's reason in a hover/focus tooltip.\n- An owner refusal is the panel's to follow up: the control hands back the host's response and the staged file's receipt and stops there.\n- It reads no datum: the operation's owner describes it as admitted now.",
+      "Validates, uploads and runs a declared file-upload operation on the file the reader picks; use for file imports and single-file Actions.\n\n- The operation is the projection's and its owner must declare upload inputs (`uploads[]`): the control checks the picked file's kind and size against that declaration, stages it with the resolved target, and runs the operation once with it. When an operation declares multiple upload inputs, set `input` to select the target input pointer. When the owner marks the operation unavailable, the trigger stays disabled and shows the owner's reason in a hover/focus tooltip.\n- An owner refusal is the panel's to follow up: the control hands back the host's response and the staged file's receipt and stops there.\n- It reads no datum: the operation's owner describes it as admitted now.",
     effects: "Uploads the picked file for the named operation and runs it as the reader, as its owner admits it now.",
-    bindsElement: ["PlatformOperation:*"],
+    bindsElement: ["PlatformOperation:*", "Action:*"],
     // The control reads no datum: its operation is the projection's, described by its owner as admitted now.
     data: {},
-    configProps: ["operation", "params", "label", "type", "dialogTitle", "intro", "rules", "chooseLabel", "disabled"],
+    configProps: ["operation", "input", "params", "label", "type", "dialogTitle", "intro", "rules", "chooseLabel", "disabled"],
   }),
   defineComponentMeta({
     componentId: "ReferencePicker",
@@ -817,7 +817,7 @@ const components: readonly ComponentMetadata[] = [
     role: "presentation",
     group: "layout",
     meaning:
-      "Draws a page header \u2014 a back link, an optional leading visual, a title, a description and right-side actions, with the page's own draft controls; use at the top of a panel's content.\n\n- The title is plain text, a locale map or a projection-bound component, so a header can name the record the page follows without the page assembling it.\n- It asks nothing of the platform host and lays itself out by its own width, so a panel places it and a narrow column still reads.\n- The back button only emits `back`; on a detail entry wire `@back` to `usePanelContext().navigateBack(catalogPath)` so the host steps back to the in-platform previous page or falls back to the catalog, and use `usePanelBack` for panel-local views.\n- Save and Discard appear only when the page hands it a draft; a header without one is a title bar.\n- When another panel embeds it, the header adds `.nested`, keeps `#title` and other slots mounted so record projections stay active, and hides the heading block by default (and collapses the whole header when no actions are present). An embedding panel can reveal the heading with CSS on the published style parts.",
+      "Draws a page header \u2014 a back link, an optional leading visual, a title, a description and right-side actions, with the page's own draft controls; use at the top of a panel's content.\n\n- The title is plain text, a locale map or a projection-bound component, so a header can name the record the page follows without the page assembling it.\n- It asks nothing of the platform host and lays itself out by its own width, so a panel places it and a narrow column still reads.\n- The back button only emits `back`; on a detail entry wire `@back` to `usePanelContext().navigateBack(catalogPath)` so the host steps back to the in-platform previous page or falls back to the catalog, and use `usePanelBack` for panel-local views.\n- Save and Discard appear only when the page hands it a draft; a header without one is a title bar.\n- When another panel embeds it, the header adds `.nested`, keeps `#title` and other slots mounted so record projections stay active, and hides the heading block by default (and collapses the whole header when no actions are present). The panel placing `<page-header>` can reveal its own heading with CSS on the published style parts; an outer panel's CSS stops at the nested panel boundary and cannot reach it.",
     configProps: ["title", "description", "backLabel", "density", "draft", "labels"],
     parts: [
       {
@@ -1011,6 +1011,27 @@ const components: readonly ComponentMetadata[] = [
     configProps: ["source", "title", "subtitle", "icon"],
   }),
   defineComponentMeta({
+    componentId: "LogTerminal",
+    module: "@ontomato/sdk/base",
+    exportName: "LogTerminal",
+    role: "presentation",
+    group: "content",
+    meaning:
+      "Displays an owner's ordered append log stream in a monospace terminal with live indicator, clear, and scroll-to-bottom controls; it computes no statistics and writes no business data.",
+    effects: "Observes the bound object's append log lines as the reader through the page's continuous transport; it writes no business data.",
+    bindsElement: ["PlatformObjectType:*", "ObjectType:*"],
+    data: {
+      lines: {
+        results: ["panelLogEntry"],
+        required: true,
+        delivery: "append",
+      },
+    },
+    configProps: [
+      "title", "titleKey", "emptyTitle", "emptyTitleKey", "emptyHint", "emptyHintKey", "active", "maxLines",
+    ],
+  }),
+  defineComponentMeta({
     componentId: "ObjectTree",
     module: "@ontomato/sdk/base",
     exportName: "ObjectTree",
@@ -1063,7 +1084,7 @@ const components: readonly ComponentMetadata[] = [
     role: "presentation",
     group: "content",
     meaning:
-      "Draws line-numbered source code beside the annotation segments that explain it, with the two panes kept in step; use to show why an action or query reads as it does.\n\n- Highlighting is token-based and only where the language is known; nothing is executed and nothing is inferred from the code's meaning.\n- A segment and a line select each other: a choice in one pane scrolls and marks the other, and clearing the choice clears both.\n- Code that no longer matches what is annotated is said so in place rather than silently reconciled.\n- A reference inside an annotation is handed to the page as a selection; it is not navigated from here.",
+      "Draws line-numbered source code beside the annotation segments that explain it, with the two panes kept in step; supports single-file payloads, multi-file bundles with file tabs, and optional output column lineage (`outputColumns`).\n\n- Highlighting is token-based and only where the language is known; nothing is executed and nothing is inferred from the code's meaning.\n- Single-file payloads keep the clean two-pane view with no extra file switcher; multi-file payloads add a file tab bar above the code pane and switch files automatically when a segment in another file is chosen.\n- A segment and a line select each other: a choice in one pane scrolls and marks the other, and clearing the choice clears both.\n- Code or file bundles that no longer match what is annotated are marked outdated in place rather than silently reconciled.\n- A reference inside an annotation is handed to the page as a selection; it is not navigated from here.",
     effects: "Reads the bound object's annotatedCode datum as the reader; writes only the panel's own segment selection state and read-only outputs.",
     bindsElement: ["PlatformObjectType:*"],
     data: {
@@ -1071,6 +1092,7 @@ const components: readonly ComponentMetadata[] = [
     },
     inputs: {
       currentCode: { kind: "scalar", type: "string" },
+      currentFiles: { kind: "json" },
       activeSegmentId: { kind: "scalar", type: "string" },
       language: { kind: "scalar", type: "string" },
     },
@@ -1281,6 +1303,16 @@ const components: readonly ComponentMetadata[] = [
       },
     },
     configProps: [],
+  }),
+  defineComponentMeta({
+    componentId: "FileBundleEditor",
+    module: "@ontomato/sdk/base",
+    exportName: "FileBundleEditor",
+    role: "control",
+    group: "content",
+    meaning:
+      "Edits an ordered multi-file code bundle (`Array<{ path, content }>`) with a file tab bar and syntax-highlighted editor; pins the entry file (`main.py`) first, protects it from rename or deletion, validates added or renamed `.py`/`.json` relative paths, and switches cleanly to read-only presentation. In a panel, write `<file-bundle-editor>` in the template without an import, or receive it automatically from an owner form field with control `{ kind: \"code-files\" }`.",
+    configProps: ["modelValue", "disabled", "readOnly", "entryPath", "minHeight"],
   }),
 ];
 

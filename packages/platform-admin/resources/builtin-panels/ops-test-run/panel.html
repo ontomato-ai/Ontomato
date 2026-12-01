@@ -1,0 +1,611 @@
+<style>
+  [v-cloak] { display: none; }
+
+  .ops-test-layout {
+    container: ops-test-page / inline-size;
+    display: flex;
+    flex: 1 1 auto;
+    width: 100%;
+    height: 100%;
+    min-width: 0;
+    min-height: 0;
+  }
+
+  .ops-test-page {
+    display: flex;
+    flex: 1 1 auto;
+    width: 100%;
+    height: 100%;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+    background: var(--sdk-bg-color);
+  }
+
+  .ops-test-page.is-dragging,
+  .ops-test-page.is-dragging * {
+    cursor: col-resize;
+    user-select: none;
+  }
+
+  .ops-test-left {
+    display: flex;
+    flex-direction: column;
+    flex: 0 0 auto;
+    width: var(--ops-test-left-width, 380px);
+    min-width: 260px;
+    min-height: 0;
+    padding: 12px;
+    gap: 10px;
+    overflow: hidden;
+    box-sizing: border-box;
+  }
+
+  .ops-test-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+
+  .ops-test-action-slot {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+  }
+
+  /* Match native solid danger Stop button (muted pink when disabled) via the official OperationButton part selector. */
+  .ops-test-stop-slot .sdk-operation-button button {
+    background-color: var(--sdk-color-danger);
+    border-color: var(--sdk-color-danger);
+    color: var(--sdk-color-white, #ffffff);
+  }
+  .ops-test-stop-slot .sdk-operation-button button:hover:not(:disabled) {
+    background-color: var(--sdk-color-danger-light-3, var(--sdk-color-danger));
+    border-color: var(--sdk-color-danger-light-3, var(--sdk-color-danger));
+    color: var(--sdk-color-white, #ffffff);
+  }
+  .ops-test-stop-slot .sdk-operation-button button:disabled {
+    background-color: var(--sdk-color-danger-light-5);
+    border-color: var(--sdk-color-danger-light-5);
+    color: var(--sdk-color-white, #ffffff);
+    opacity: 1;
+  }
+
+  .ops-test-form-wrap {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .ops-test-form-slot,
+  .ops-test-form-slot .sdk-owner-form,
+  .ops-test-form-slot .sdk-owner-form-inner,
+  .ops-test-form-slot .sdk-owner-form-body {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .ops-test-form-slot .sdk-owner-form-draft-banner {
+    flex: 0 0 auto;
+    margin-block-end: 8px;
+  }
+
+  .ops-test-form-layout {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    overflow: hidden;
+  }
+
+  .ops-test-run-options {
+    display: flex;
+    align-items: center;
+    gap: 8px 14px;
+    flex-wrap: wrap;
+    flex-shrink: 0;
+  }
+
+  .ops-test-run-options .sdk-object-form-fields {
+    display: flex;
+    align-items: center;
+    gap: 8px 14px;
+    flex-wrap: wrap;
+    width: 100%;
+  }
+
+  .ops-test-opt-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .ops-test-opt-label {
+    font-size: 12px;
+    color: var(--sdk-text-color-secondary);
+    white-space: nowrap;
+  }
+
+  .ops-test-opt-stepper {
+    width: 118px;
+  }
+
+  .ops-test-mode-row {
+    flex-shrink: 0;
+  }
+
+  .ops-test-fields-scroll {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding-inline-end: 2px;
+  }
+
+  .ops-test-fields-scroll .sdk-form-field,
+  .ops-test-fields-scroll .sdk-form-field-frame {
+    margin-bottom: 12px;
+  }
+
+  .ops-test-fields-scroll .sdk-form-field:last-child,
+  .ops-test-fields-scroll .sdk-form-field-frame:last-child {
+    margin-bottom: 0;
+  }
+
+  .ops-test-fields-scroll .el-form-item__label {
+    font-size: var(--text-sm, 13px);
+    font-weight: 500;
+    padding-bottom: 4px;
+    line-height: 1.4;
+    color: var(--sdk-text-color-regular);
+  }
+
+  .ops-test-fields-scroll .el-textarea__inner {
+    font-size: 14px;
+    line-height: 1.5;
+  }
+
+  .ops-test-caseset-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .ops-test-caseset-select {
+    width: 100%;
+  }
+
+  .ops-test-field-error {
+    margin: 0;
+    font-size: var(--text-xs, 12px);
+    color: var(--sdk-color-danger-text, var(--sdk-color-danger));
+    line-height: 1.4;
+  }
+
+  .ops-test-repeat-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding-top: 2px;
+  }
+
+  .ops-test-repeat-label {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--sdk-text-color-regular);
+    white-space: nowrap;
+  }
+
+  .ops-test-progress-section {
+    flex-shrink: 0;
+    border: 1px solid var(--sdk-border-color-lighter, var(--ui-divider));
+    border-radius: var(--radius-md, 8px);
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    background: var(--sdk-bg-color);
+  }
+
+  .ops-test-progress-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 13px;
+    font-weight: 600;
+  }
+
+  .ops-test-status-text {
+    color: var(--sdk-text-color-primary);
+  }
+  .ops-test-status-text.is-running {
+    color: var(--sdk-color-primary);
+  }
+  .ops-test-status-text.is-stopping {
+    color: var(--sdk-color-warning);
+  }
+  .ops-test-status-text.is-completed {
+    color: var(--sdk-color-success);
+  }
+  .ops-test-status-text.is-cancelled {
+    color: var(--sdk-color-warning);
+  }
+  .ops-test-status-text.is-failed {
+    color: var(--sdk-color-danger);
+  }
+
+  .ops-test-percent {
+    font-size: 14px;
+    color: var(--sdk-text-color-primary);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .ops-test-progress-bar .el-progress-bar__outer {
+    background: color-mix(in srgb, var(--sdk-color-primary) 14%, var(--sdk-fill-color-light));
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sdk-color-primary) 18%, transparent);
+  }
+
+  /* Style the 5 MetricCard tiles into the compact 3-column pill grid (accuracy spans 2 columns).
+     Match MetricCard's scoped variant/surface classes so these overrides win specificity cleanly. */
+  .ops-test-progress-section .ops-test-progress-metrics .sdk-metric-card-group.is-compact.is-surface-bare {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 5px;
+  }
+
+  .ops-test-progress-section .ops-test-progress-metrics .sdk-metric-card-group.is-compact.is-surface-bare .sdk-metric-card {
+    min-width: 0;
+    padding: 2px 6px;
+    border: 1px solid var(--sdk-border-color-lighter, var(--ui-divider));
+    border-radius: 6px;
+    background: var(--sdk-bg-color);
+    justify-content: center;
+  }
+
+  .ops-test-progress-section .ops-test-progress-metrics .sdk-metric-card-group.is-compact.is-surface-bare .sdk-metric-card:nth-child(5) {
+    grid-column: span 2;
+  }
+
+  .ops-test-progress-section .ops-test-progress-metrics .sdk-metric-card-group.is-compact.is-surface-bare .sdk-metric-card-value {
+    font-size: 12px;
+    font-weight: 400;
+    line-height: 1.5;
+    color: var(--sdk-text-color-secondary);
+  }
+
+  .ops-test-progress-section .ops-test-progress-metrics .sdk-metric-card-group.is-compact.is-surface-bare .sdk-metric-card[data-tone="success"] .sdk-metric-card-value {
+    color: var(--sdk-color-success);
+  }
+  .ops-test-progress-section .ops-test-progress-metrics .sdk-metric-card-group.is-compact.is-surface-bare .sdk-metric-card[data-tone="warning"] .sdk-metric-card-value {
+    color: var(--sdk-color-warning);
+  }
+  .ops-test-progress-section .ops-test-progress-metrics .sdk-metric-card-group.is-compact.is-surface-bare .sdk-metric-card[data-tone="danger"] .sdk-metric-card-value {
+    color: var(--sdk-color-danger);
+  }
+
+  .ops-test-progress-dock {
+    height: var(--pane-dock-space, 0px);
+    flex-shrink: 0;
+  }
+
+  .ops-test-drag-handle {
+    width: 5px;
+    flex-shrink: 0;
+    cursor: col-resize;
+    background: transparent;
+    transition: background-color 0.15s ease;
+    position: relative;
+  }
+  .ops-test-drag-handle::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 2px;
+    width: 1px;
+    background: var(--sdk-border-color-lighter, var(--ui-divider));
+  }
+  .ops-test-drag-handle:hover,
+  .ops-test-page.is-dragging .ops-test-drag-handle {
+    background: var(--sdk-color-primary-light-7, var(--sdk-color-primary));
+  }
+
+  .ops-test-right {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    padding: 8px 8px 8px 0;
+    box-sizing: border-box;
+    overflow: hidden;
+  }
+
+  .ops-test-terminal-slot {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .ops-test-right .ops-test-terminal-slot .sdk-log-terminal {
+    border-color: var(--sdk-border-color);
+  }
+
+  .ops-test-right .ops-test-terminal-slot .sdk-log-terminal-bar {
+    padding: 7px 12px;
+    background: var(--sdk-fill-color-light);
+    border-bottom-color: var(--sdk-border-color);
+  }
+
+  .ops-test-right .ops-test-terminal-slot .sdk-log-terminal-title {
+    font-size: var(--text-sm, 13px);
+    font-weight: 600;
+    color: var(--sdk-text-color-secondary);
+  }
+
+  .ops-test-right .ops-test-terminal-slot .sdk-log-terminal-bar-actions button {
+    color: var(--sdk-text-color-secondary);
+  }
+
+  .ops-test-right .ops-test-terminal-slot .sdk-log-terminal-bar-actions button:hover {
+    color: var(--sdk-text-color-primary);
+  }
+
+  .ops-test-right .ops-test-terminal-slot .sdk-log-terminal-empty-icon {
+    font-size: 28px;
+    opacity: 0.2;
+  }
+
+  .ops-test-hidden-probe {
+    position: absolute;
+    width: 0;
+    height: 0;
+    overflow: hidden;
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  @container ops-test-page (max-width: 720px) {
+    .ops-test-page {
+      flex-direction: column;
+      overflow: auto;
+    }
+    .ops-test-left {
+      width: 100%;
+      min-width: 0;
+      flex: 0 0 auto;
+      overflow: visible;
+    }
+    .ops-test-progress-dock {
+      display: none;
+    }
+    .ops-test-form-wrap,
+    .ops-test-form-slot,
+    .ops-test-form-slot .sdk-owner-form,
+    .ops-test-form-slot .sdk-owner-form-inner,
+    .ops-test-form-slot .sdk-owner-form-body,
+    .ops-test-form-layout,
+    .ops-test-fields-scroll {
+      height: auto;
+      overflow: visible;
+    }
+    .ops-test-drag-handle {
+      display: none;
+    }
+    .ops-test-right {
+      flex: 1 0 360px;
+      padding: 0 12px 12px;
+    }
+  }
+</style>
+
+<div id="app" class="ops-test-layout" v-cloak>
+  <div
+    ref="splitContainer"
+    class="ops-test-page"
+    :class="{ 'is-dragging': isDragging }"
+    :style="{ '--ops-test-left-width': leftWidth + 'px' }"
+  >
+    <div v-if="!activeRunKey" class="ops-test-hidden-probe" aria-hidden="true">
+      <projection slot="activeCheck"></projection>
+    </div>
+    <div v-if="!activeRunKey && hasSelectedCaseSet" class="ops-test-hidden-probe" aria-hidden="true">
+      <projection slot="caseSetSummary"></projection>
+    </div>
+
+    <aside class="ops-test-left">
+      <div class="ops-test-actions">
+        <projection slot="startRun" class="ops-test-action-slot"></projection>
+        <projection slot="stopRun" class="ops-test-action-slot ops-test-stop-slot"></projection>
+      </div>
+
+      <div class="ops-test-form-wrap">
+        <projection
+          slot="runForm"
+          class="ops-test-form-slot"
+          :values="{ disabled: isActive }"
+          @saved="onRunStarted"
+        >
+          <template #default>
+            <div class="ops-test-form-layout">
+              <div class="ops-test-run-options">
+                <object-form-fields :fields="['/concurrency', '/rounds', '/caseTimeoutSeconds']"></object-form-fields>
+              </div>
+              <div class="ops-test-mode-row">
+                <object-form-fields :fields="['/mode']"></object-form-fields>
+              </div>
+              <div class="ops-test-fields-scroll">
+                <object-form-fields :rest="true"></object-form-fields>
+              </div>
+            </div>
+          </template>
+
+          <template #field-concurrency="{ field, value, disabled, set }">
+            <div class="ops-test-opt-item">
+              <span class="ops-test-opt-label">{{ field.label }}</span>
+              <sdk-input-number
+                class="ops-test-opt-stepper"
+                size="small"
+                :model-value="typeof value === 'number' ? value : 3"
+                :min="field.control?.min"
+                :max="field.control?.max"
+                :step="field.control?.step ?? 1"
+                :precision="0"
+                :disabled="disabled"
+                @update:model-value="onNumberFieldChange(set, $event, 3)"
+              ></sdk-input-number>
+            </div>
+          </template>
+
+          <template #field-rounds="{ field, value, disabled, set }">
+            <div class="ops-test-opt-item">
+              <span class="ops-test-opt-label">{{ field.label }}</span>
+              <sdk-input-number
+                class="ops-test-opt-stepper"
+                size="small"
+                :model-value="typeof value === 'number' ? value : 1"
+                :min="field.control?.min"
+                :max="field.control?.max"
+                :step="field.control?.step ?? 1"
+                :precision="0"
+                :disabled="disabled"
+                @update:model-value="onNumberFieldChange(set, $event, 1)"
+              ></sdk-input-number>
+            </div>
+          </template>
+
+          <template #field-caseTimeoutSeconds="{ field, value, disabled, set }">
+            <div class="ops-test-opt-item">
+              <span class="ops-test-opt-label">{{ field.label }}</span>
+              <sdk-input-number
+                class="ops-test-opt-stepper"
+                size="small"
+                :model-value="typeof value === 'number' ? value : 1200"
+                :min="field.control?.min"
+                :max="field.control?.max"
+                :step="field.control?.step ?? 60"
+                :precision="0"
+                :disabled="disabled"
+                @update:model-value="onNumberFieldChange(set, $event, 1200)"
+              ></sdk-input-number>
+            </div>
+          </template>
+
+          <template #field-mode="{ field, value, disabled, set }">
+            <sdk-radio-group
+              size="small"
+              :model-value="typeof value === 'string' ? value : 'caseset'"
+              :disabled="disabled"
+              @update:model-value="set($event)"
+            >
+              <sdk-radio-button
+                v-for="opt in (field.control?.options ?? [])"
+                :key="String(opt.value)"
+                :value="opt.value"
+              >{{ opt.label }}</sdk-radio-button>
+            </sdk-radio-group>
+          </template>
+
+          <template #field-caseSetId="{ field, value, error, disabled, set }">
+            <div class="ops-test-caseset-field">
+              <sdk-select
+                class="ops-test-caseset-select"
+                :model-value="typeof value === 'string' ? value : ''"
+                :placeholder="field.control?.placeholder || field.label"
+                :aria-label="field.label"
+                :disabled="disabled"
+                @update:model-value="set($event)"
+              >
+                <sdk-option
+                  v-for="opt in (field.control?.options ?? [])"
+                  :key="String(opt.value)"
+                  :label="opt.label"
+                  :value="opt.value"
+                ></sdk-option>
+              </sdk-select>
+              <p v-if="error" class="ops-test-field-error" role="alert">{{ error }}</p>
+            </div>
+          </template>
+
+          <template #field-repeatCount="{ field, value, disabled, set }">
+            <div class="ops-test-repeat-row">
+              <span class="ops-test-repeat-label">{{ field.label }}</span>
+              <sdk-input-number
+                class="ops-test-opt-stepper"
+                size="small"
+                :model-value="typeof value === 'number' ? value : 1"
+                :min="field.control?.min"
+                :max="field.control?.max"
+                :step="field.control?.step ?? 1"
+                :precision="0"
+                :disabled="disabled"
+                @update:model-value="onNumberFieldChange(set, $event, 1)"
+              ></sdk-input-number>
+            </div>
+          </template>
+        </projection>
+      </div>
+
+      <section class="ops-test-progress-section">
+        <div class="ops-test-progress-header">
+          <span class="ops-test-status-text" :class="statusClass">{{ displayStatusLabel }}</span>
+          <span class="ops-test-percent">{{ displayPercent }}%</span>
+        </div>
+        <sdk-progress
+          class="ops-test-progress-bar"
+          :percentage="displayPercent"
+          :stroke-width="8"
+          :show-text="false"
+          :status="progressBarStatus"
+        ></sdk-progress>
+        <div class="ops-test-progress-metrics">
+          <projection v-if="activeRunKey" slot="progressCard"></projection>
+          <metric-card
+            v-else
+            variant="compact"
+            surface="bare"
+            :show-label="false"
+            :columns="3"
+            :items="idleMetricItems"
+          ></metric-card>
+        </div>
+      </section>
+
+      <div class="ops-test-progress-dock" aria-hidden="true"></div>
+    </aside>
+
+    <div
+      class="ops-test-drag-handle"
+      role="separator"
+      aria-orientation="vertical"
+      :aria-label="t('panel.resizePanes')"
+      :aria-valuenow="Math.round(leftWidth)"
+      aria-valuemin="260"
+      aria-valuemax="800"
+      @mousedown="onDragStart"
+    ></div>
+
+    <main class="ops-test-right">
+      <projection
+        slot="runTerminal"
+        class="ops-test-terminal-slot"
+        :values="{ active: isActive }"
+      ></projection>
+    </main>
+  </div>
+</div>

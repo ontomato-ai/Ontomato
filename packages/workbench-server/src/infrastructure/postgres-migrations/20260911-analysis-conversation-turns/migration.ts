@@ -7,13 +7,8 @@ export const ANALYSIS_CONVERSATION_TURNS_NAME = "durable analysis conversation t
 /** Shared migration identity for 3.1.4 and the architecture release. */
 export async function migrateAnalysisConversationTurns(client: QueryableClient): Promise<void> {
   await client.query(`
-    ALTER TABLE ${qualifiedTable("analysis_agents")}
-      ADD COLUMN IF NOT EXISTS report_deliverable_enabled BOOLEAN NOT NULL DEFAULT TRUE;
     ALTER TABLE ${qualifiedTable("analysis_tasks")}
       ADD COLUMN IF NOT EXISTS report_deliverable_enabled BOOLEAN NOT NULL DEFAULT TRUE;
-    UPDATE ${qualifiedTable("analysis_tasks")} task
-      SET report_deliverable_enabled = agent.report_deliverable_enabled
-      FROM ${qualifiedTable("analysis_agents")} agent WHERE task.agent_id = agent.id;
     CREATE TABLE IF NOT EXISTS ${qualifiedTable("analysis_task_turns")} (
       task_id TEXT NOT NULL REFERENCES ${qualifiedTable("analysis_tasks")}(id) ON DELETE CASCADE,
       request_seq INTEGER NOT NULL,

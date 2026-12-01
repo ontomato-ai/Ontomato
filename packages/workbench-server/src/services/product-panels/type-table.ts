@@ -107,8 +107,10 @@ function operationTargetCheck(loadActions?: () => ReturnType<ReturnType<typeof c
           ? `operation '${name}' takes a target of type '${expectedType}'`
           : `operation '${name}' takes no target`;
       }
-      const hasDraftSlot = Boolean(wiring?.operationDrafts?.[name]?.slot);
-      if (!target && platform?.handler.kind === "form.save" && !allowsOperationDraft(projection, platform.handler) && !(platform.handler.create === true && hasDraftSlot))
+      const allowsCreateDraftSlot = platform?.handler.kind === "form.save"
+        && platform.handler.create === true
+        && (wiring ? Boolean(wiring.operationDrafts?.[name]?.slot) : Object.keys(projection.data).length === 0);
+      if (!target && platform?.handler.kind === "form.save" && !allowsOperationDraft(projection, platform.handler) && !allowsCreateDraftSlot)
         return `operation '${name}' needs an edit target or the owner's create form`;
       if (wiring && target && "input" in target && !Object.hasOwn(wiring.inputs ?? {}, target.input))
         return `operation '${name}' expects input '${target.input}', but it is not connected`;

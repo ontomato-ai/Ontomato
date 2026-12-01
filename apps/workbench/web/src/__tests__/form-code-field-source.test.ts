@@ -10,7 +10,7 @@ import { formControlsKey, type FormControls } from "../../../../../packages/apps
 /*
  * A code field whose editor cannot be loaded (2026-11-25): the field shows the owner's source as read-only text and says
  * it cannot be edited here, instead of drawing nothing. An empty drawing reads as "the owner has no value", which is how
- * the metric page's query package and column labels looked when their editor was not drawn.
+ * the metric page's source and column labels looked when their editor was not drawn.
  *
  * The mistakes these catch: a control loaded on demand that draws nothing before it loads or after it fails, so a reader
  * cannot tell a missing editor from a missing value.
@@ -21,17 +21,17 @@ vi.mock("@ontomato/foundation-ui/code", () => {
 });
 
 const field: PanelFormField = {
-  path: "/function/queryPackage",
-  label: "Query package",
-  valueSchema: { type: "object" },
+  path: "/function/files",
+  label: "Files",
+  valueSchema: { type: "array", items: { type: "object" } },
   required: true,
   readOnly: false,
-  control: { kind: "code", language: "json" },
+  control: { kind: "code-files" },
 };
-const held = { manifest: { schema: "ontomato.query-package.v1", entry: { kind: "dsl", query: "org_total" } } };
+const held = [{ path: "main.py", content: "# ontomato-python:2\nprint(42)\n" }];
 
 function controls(): FormControls {
-  const values = ref({ function: { queryPackage: held } });
+  const values = ref({ function: { files: held } });
   return {
     formSlot: "definition",
     values,
@@ -69,11 +69,11 @@ it("shows an owner's source instead of a blank field when its editor cannot be l
     .use(ElementPlus)
     .mount(element);
   const drawn = await vi.waitFor(() => {
-    const found = element.querySelector<HTMLElement>('[data-field="/function/queryPackage"]');
+    const found = element.querySelector<HTMLElement>('[data-field="/function/files"]');
     if (!found) throw new Error("The field is not drawn");
     return found;
   });
-  await vi.waitFor(() => expect(drawn.querySelector("[data-code-source]")?.textContent).toContain("ontomato.query-package.v1"));
+  await vi.waitFor(() => expect(drawn.querySelector("[data-code-source]")?.textContent).toContain(held[0]!.content));
   await vi.waitFor(() => expect(drawn.textContent).toContain(publicEn.platform.formControlUnavailable));
   expect(drawn.querySelector(".cm-editor")).toBeNull();
 });

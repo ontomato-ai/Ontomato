@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch, type Component, type FunctionalComponent, type VNode } from "vue";
+import { computed, defineComponent, h, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch, type Component, type FunctionalComponent, type PropType, type VNode } from "vue";
 import { platformRoutes as routes } from "@ontomato/platform-shell/routes";
 import { ElMessage } from "element-plus";
 import { useI18n } from "vue-i18n";
@@ -19,8 +19,10 @@ import { readRememberedAgent, readRememberedSession, rememberAgent, rememberSess
 import { useShellLabels } from "../../../composables/useShellLabels";
 import { agentArtifactTargetSchema, type AgentArtifactTarget, type AgentHostSession } from "@ontomato/contracts/agent-host";
 import { panelOperationConfirmationResultSchema } from "@ontomato/contracts/panel-agent";
+import type { DefaultAgent } from "@ontomato/contracts/default-agent";
 import { AGENT_DEFINITION, AGENT_SESSION } from "@ontomato/contracts/platform-object-identifiers";
 import type { RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values";
+import type { RuntimeArtifact } from "@ontomato/contracts/agent-runtime-artifacts";
 import DatasetActions from "./DatasetActions.vue";
 import ChartFileActions from "./ChartFileActions.vue";
 import WorkbenchAppearanceDialog from "./WorkbenchAppearanceDialog.vue";
@@ -36,6 +38,22 @@ const artifactRenderers = [
   { path: /\.clarification\.json$/i, component: ClarificationRenderer },
 ];
 
+/** The workbench host's artifact business actions, shared by the native shell and panel-mounted conversations. */
+const WorkbenchArtifactActions = defineComponent({
+  name: "WorkbenchArtifactActions",
+  props: {
+    artifact: { type: Object as PropType<RuntimeArtifact>, required: true },
+    title: { type: String, required: true },
+    caption: { type: String, default: undefined },
+  },
+  setup(props) {
+    return () => [
+      h(DatasetActions, { artifact: props.artifact, title: props.title, onOpenDashboard: openDashboardPage }),
+      h(ChartFileActions, { artifact: props.artifact, title: props.title, caption: props.caption, onOpenDashboard: openDashboardPage }),
+    ];
+  },
+});
+
 /**
  * The agent platform's conversation and the pages it opens beside a conversation. Both editions mount it; each
  * edition may supply entries and render their pages through the `feature` slot.
@@ -47,18 +65,48 @@ const props = withDefaults(
     defaultLogo: string;
     defaultBrandName: string;
     conversationPanel?: Component;
+    /** Additional static placement props of the conversation panel implementation. */
+    conversationPanelProps?: Record<string, unknown>;
+    /** The application whose agents this conversation host serves; the agent platform is the default. */
+    applicationId?: string;
+    /** Stable shell identifier; the agent platform keeps the existing "business" value. */
+    workbenchId?: string;
+    /**
+     * The path of this application's pure conversation entry. When set, feature-page paths stay inside this host:
+     * a full feature serializes to its own path, and a side conversation serializes to this path with `?page=`.
+     */
+    conversationPath?: string;
+    /** The application conversation entry's registered default agent. */
+    defaultAgent?: DefaultAgent;
+    /** Whether to read and apply the agent platform's editable appearance; application conversation hosts do not. */
+    usePlatformAppearance?: boolean;
+    /** Whether the column foot offers the agent platform's settings entry. */
+    showAgentSettings?: boolean;
+    /** Explicitly override whether the column heads with an agent picker; null keeps the host's usual rule. */
+    agentPicker?: boolean | null;
+    /**
+     * What a composer of this host asks about, when the host's conversation entry says it in its own descriptions;
+     * the agent platform keeps the generic line.
+     */
+    composerPlaceholder?: string;
   }>(),
-  { features: () => [] },
+  {
+    features: () => [],
+    applicationId: "agents",
+    workbenchId: "business",
+    usePlatformAppearance: true,
+    showAgentSettings: true,
+    agentPicker: null,
+  },
 );
 
 const emit = defineEmits<{ featureAction: [id: string] }>();
-const WORKBENCH_ID = "business";
 
 const { t, locale } = useI18n();
 const route = useRoute();
 const router = useRouter();
 const client = createAssistantClient(undefined, {
-  applicationId: "agents",
+  applicationId: props.applicationId,
 });
 const feedback = createAssistantFeedback();
 const panelOperations = createPanelOperationSettings();
@@ -72,7 +120,7 @@ const editingBrand = ref(false);
 const queryText = (value: unknown) => (typeof value === "string" ? value : null);
 const requestedAgent = () => queryText(route.query.agentId);
 const requestedAgentKind = () => queryText(route.query.agentKind);
-const agentId = ref<string | null>(readRememberedAgent());
+const agentId = ref<string | null>(props.applicationId === "agents" ? readRememberedAgent() : null);
 
 /**
  * What sits beside the conversation is this application's display (`useConversationDisplay`): the one controller its
@@ -85,11 +133,18 @@ const resolvePilot = usePilotPage()((address) => {
 const pilot = (address: string) => resolvePilot(address);
 
 /** An in-app address that names a page this assembly mounts beside a conversation; a host elsewhere is never one. */
+function featureForAddress(address: string): ShellFeatureDeclaration | null {
+  const path = address.split("?", 1)[0];
+  return props.features.find((feature) => feature.address && feature.address.split("?", 1)[0] === path) ?? null;
+}
+
 function resolvePage(href: string): DisplayPage | null {
   const address = href.replace(/^#/, "");
   if (!address.startsWith("/") || address.startsWith("//")) return null;
   const page = pilot(address);
-  return page ? { featureId: page.id, address, instance: page.instance ?? address } : null;
+  if (!page) return null;
+  const feature = featureForAddress(address);
+  return { featureId: feature?.id ?? page.id, address, instance: page.instance ?? address };
 }
 
 let displayNavigation: string | null = null;
@@ -100,8 +155,11 @@ let displayNavigation: string | null = null;
  */
 async function serialize(page: DisplayPage | null, view: DisplayView, history: DisplayHistory): Promise<boolean> {
   const { page: _page, ...rest } = route.query;
-  const to: RouteLocationRaw =
-    page && view === "full" && display.view.value === "side"
+  const to: RouteLocationRaw = props.conversationPath
+    ? page && view === "full"
+      ? page.address
+      : { path: props.conversationPath, query: page ? { page: page.address } : {}, hash: route.hash }
+    : page && view === "full" && display.view.value === "side"
       ? page.address
       : { query: page ? { ...rest, page: page.address } : rest, hash: route.hash };
   const destination = router.resolve(to);
@@ -121,6 +179,10 @@ const admitPage = usePageAdmission();
 const display = useConversationDisplay({
   features: () => workbench.value.features,
   resolve: resolvePage,
+  feature: (id) => {
+    const feature = workbench.value.features.find((entry) => entry.id === id && entry.address);
+    return feature?.address ? resolvePage(feature.address) : null;
+  },
   ...(admitPage ? { admit: (address: string) => admitPage(address) } : {}),
   serialize,
   context: (page, reported) => ({
@@ -160,10 +222,19 @@ useUnsavedChanges({
 // A native entry becomes resolvable beside the conversation when the reader's application catalog arrives.
 watch(
   () => {
-    const address = queryText(route.query.page);
-    return address && pilot(address) ? address : null;
+    const embedded = queryText(route.query.page);
+    if (embedded && pilot(embedded)) {
+      return props.conversationPath
+        ? { address: embedded, view: "side" as const }
+        : { address: embedded, view: undefined };
+    }
+    if (props.conversationPath && route.path !== props.conversationPath) {
+      const address = route.fullPath;
+      if (pilot(address)) return { address, view: "full" as const };
+    }
+    return null;
   },
-  (address) => display.follow(address),
+  (target) => display.follow(target?.address ?? null, target?.view),
   { immediate: true },
 );
 /** The page the display shows, mounted from its address by the assembly's registry. */
@@ -184,6 +255,7 @@ const ConversationAgentPicker: FunctionalComponent = () => conversationPanelHost
 const conversationPanelState = shallowRef<Readonly<Record<string, RuntimeJsonValue>>>({});
 const conversationPanelMounted = ref(false);
 const panelChoosesAgents = computed(() => Boolean(props.conversationPanel));
+const conversationAgentPickerShown = computed(() => panelChoosesAgents.value && props.agentPicker !== false);
 let pendingPrefill: string | null = null;
 function writeConversationDraft(value: string) {
   if (!conversationPanelMounted.value || !conversationPanelHost.value) {
@@ -215,8 +287,8 @@ const cancelRunId = computed(() => {
     && sessionTarget.primaryKey === conversationId.value ? queryText(cancelRunId) : null;
 });
 const shell = ref<InstanceType<typeof AgentShell> | null>(null);
-const conversationServices: Pick<PanelChatHost, "feedback" | "panelOperations" | "pageLinks" | "artifactRenderers"> = {
-  feedback, panelOperations, pageLinks, artifactRenderers,
+const conversationServices: Pick<PanelChatHost, "feedback" | "panelOperations" | "pageLinks" | "artifactRenderers" | "artifactActions"> = {
+  feedback, panelOperations, pageLinks, artifactRenderers, artifactActions: WorkbenchArtifactActions,
 };
 
 function objectTarget(className: string, primaryKey: string | null) {
@@ -476,8 +548,12 @@ function selectionIn(page: DisplayPage, reported: PageContext | null): readonly 
 }
 
 const labels = useShellLabels();
+/** The shell's labels, with the host conversation entry's own line for its composers when the host names one. */
+const shellLabels = computed(() => props.composerPlaceholder
+  ? { ...labels.value, placeholder: props.composerPlaceholder }
+  : labels.value);
 const workbench = computed<ShellWorkbenchDeclaration>(() => ({
-  id: WORKBENCH_ID,
+  id: props.workbenchId,
   label: appearance.value?.brand?.name || props.defaultBrandName,
   features: workbenchFeatures(
     props.features,
@@ -491,6 +567,14 @@ const workbench = computed<ShellWorkbenchDeclaration>(() => ({
 /** The platform column shares the selection with the mounted conversation and reads summaries from the directory. */
 const nav = useAgentNav({
   client: () => client,
+  chooseInitialAgent: (agents) => {
+    const registered = props.defaultAgent;
+    if (!registered) return null;
+    const match = registered.kind === "id"
+      ? agents.find((agent) => agent.id === registered.id)
+      : agents.find((agent) => agent.kind === registered.agentKind);
+    return match?.id ?? null;
+  },
   agentId: () => agentId.value,
   setAgentId: (id) => (agentId.value = id),
   sessionId: () => conversationId.value,
@@ -538,11 +622,12 @@ const feed = useSessionRunFeed({
 
 /** The column's own entry at the foot. */
 const bottomEntry = computed<ShellBottomEntry | null>(() =>
-  editsAgents.value
-    ? { label: t("assistant.featureAgents"), icon: "agents", page: inAgentSettings.value ? PANEL_APPLICATION_PAGE_ID : undefined }
-    : opensModels.value
-      ? { label: t("assistant.featureAgents"), icon: "agents" }
-      : null,
+  !props.showAgentSettings ? null
+    : editsAgents.value
+      ? { label: t("assistant.featureAgents"), icon: "agents", page: inAgentSettings.value ? PANEL_APPLICATION_PAGE_ID : undefined }
+      : opensModels.value
+        ? { label: t("assistant.featureAgents"), icon: "agents" }
+        : null,
 );
 
 /** The link's own parameters, consumed once. */
@@ -758,10 +843,12 @@ function reportPanelAddress(input: DisplayPageAddressInput) {
 }
 
 onMounted(async () => {
-  try {
-    appearance.value = await getWorkbenchAppearance();
-  } catch {
-    ElMessage.error(t("appearance.loadFailed"));
+  if (props.usePlatformAppearance) {
+    try {
+      appearance.value = await getWorkbenchAppearance();
+    } catch {
+      ElMessage.error(t("appearance.loadFailed"));
+    }
   }
   // The column shows the list, so the agent platform loads it; the conversation only reads the state.
   const initialAgent = agentId.value;
@@ -789,7 +876,7 @@ function appearanceSaved(value: WorkbenchAppearance) {
     :page-links="pageLinks"
     :workbench="workbench"
     :title="workbench.label"
-    :agent-picker="!panelChoosesAgents || display.pageSkill.value !== null"
+    :agent-picker="props.agentPicker ?? (!panelChoosesAgents || display.pageSkill.value !== null)"
     :current-agent-display="panelChoosesAgents ? selectedPageAgent : undefined"
     :bottom="bottomEntry"
     :client="client"
@@ -797,7 +884,7 @@ function appearanceSaved(value: WorkbenchAppearance) {
     :conversation-sending="sendingFromPane"
     :conversation-busy="cancelRunId !== null"
     :continue-conversation="continueInConversation"
-    :labels="labels"
+    :labels="shellLabels"
     :nav="nav"
     :panel-operations="panelOperations"
     :artifact-renderers="artifactRenderers"
@@ -808,12 +895,12 @@ function appearanceSaved(value: WorkbenchAppearance) {
     @feature-action="emit('featureAction', $event)"
     @open-bottom="openSettings"
   >
-    <template v-if="panelChoosesAgents" #agent-picker>
+    <template v-if="conversationAgentPickerShown" #agent-picker>
       <div v-show="!display.pageSkill.value" data-agent-picker-placement><ConversationAgentPicker /></div>
     </template>
     <template v-if="conversationPanel" #conversation>
       <component :is="conversationPanel" ref="conversationPanelHost" :display="display" :feed="feed" :chat="conversationServices"
-        @ready="conversationPanelMounted = $event" @state="reportConversationState" />
+        v-bind="props.conversationPanelProps" @ready="conversationPanelMounted = $event" @state="reportConversationState" />
     </template>
     <template #feature="{ featureId: page }">
       <component
@@ -834,9 +921,8 @@ function appearanceSaved(value: WorkbenchAppearance) {
       />
       <slot v-else name="feature" :feature-id="page" />
     </template>
-    <template #artifact-actions="{ artifact, title, caption }">
-      <DatasetActions :artifact="artifact" :title="title" @open-dashboard="openDashboardPage" />
-      <ChartFileActions :artifact="artifact" :title="title" :caption="caption" @open-dashboard="openDashboardPage" />
+    <template #artifact-actions="scope">
+      <WorkbenchArtifactActions v-bind="scope" />
     </template>
   </AgentShell>
   <WorkbenchAppearanceDialog

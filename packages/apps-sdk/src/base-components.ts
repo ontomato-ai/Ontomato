@@ -36,6 +36,7 @@ export const baseComponents = {
   // The platform's interface components a panel draws its own parts with, as template tags (never imported by a panel).
   MarkdownView: () => import("@ontomato/foundation-ui/markdown").then(module => module.MarkdownView),
   CodeEditor: () => import("@ontomato/foundation-ui/code").then(module => module.CodeEditor),
+  FileBundleEditor: () => import("./base/FileBundleEditor.vue").then(module => module.default),
   EChart: () => import("@ontomato/foundation-ui/chart").then(module => module.EChart),
   FormFields: () => import("@ontomato/foundation-ui/form").then(module => module.FormFields),
   TablePreview: () => import("@ontomato/foundation-ui/preview").then(module => module.TablePreview),
@@ -44,6 +45,7 @@ export const baseComponents = {
   SegmentedTextReader: () => import("@ontomato/foundation-ui/reader").then(module => module.SegmentedTextReader),
   ObjectTree: () => import("./base/ObjectTree.vue").then(module => module.default),
   ServiceLogColumn: () => import("./base/ServiceLogColumn.vue").then(module => module.default),
+  LogTerminal: () => import("./base/LogTerminal.vue").then(module => module.default),
   ObjectTextReader: () => import("./base/ObjectTextReader.vue").then(module => module.default),
   AnnotatedCode: () => import("./base/AnnotatedCode.vue").then(module => module.default),
   ConversationEntry: () => import("./base/ConversationEntry.vue").then(module => module.default),

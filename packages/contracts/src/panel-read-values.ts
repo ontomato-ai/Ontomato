@@ -85,6 +85,23 @@ export const panelRecordJsonFieldValueSchema = z.object({
 
 export type PanelRecordJsonFieldValue = z.infer<typeof panelRecordJsonFieldValueSchema>;
 
+/** One owner-declared file entry in a record field. `name` is omitted when the owner has no original file name. */
+export const panelRecordFileSchema = z.object({
+  name: z.string().min(1).optional(),
+  url: z.string().min(1),
+  excerpt: z.string().optional(),
+}).strict();
+
+export type PanelRecordFile = z.infer<typeof panelRecordFileSchema>;
+
+/** A list of owner-declared files carried directly as a record field value. */
+export const panelRecordFilesFieldValueSchema = z.object({
+  kind: z.literal("files"),
+  files: z.array(panelRecordFileSchema).min(1),
+}).strict();
+
+export type PanelRecordFilesFieldValue = z.infer<typeof panelRecordFilesFieldValueSchema>;
+
 /** Tagged display value carrying its own semantic tone (and optional platform icon), usable as a field value or array item. */
 export const panelRecordTagFieldValueSchema = z.object({
   kind: z.literal("tag"),
@@ -115,6 +132,7 @@ export const panelRecordFieldValueSchema = z.union([
   panelRecordReferenceFieldValueSchema,
   panelRecordChildReferenceFieldValueSchema,
   panelRecordJsonFieldValueSchema,
+  panelRecordFilesFieldValueSchema,
   panelRecordTagFieldValueSchema,
   z.array(panelRecordFieldArrayItemSchema),
 ]);
@@ -201,6 +219,24 @@ export const panelOptionListSchema = z.object({
 }).strict();
 
 export type PanelOptionList = z.infer<typeof panelOptionListSchema>;
+
+/** Severity level of one append-delivered log entry. */
+export const panelLogLevelSchema = z.enum(["debug", "info", "warn", "error"]);
+export type PanelLogLevel = z.infer<typeof panelLogLevelSchema>;
+
+/**
+ * One append-delivered plain log line rendered by generic log terminals.
+ * `timestamp` is a Unix epoch millisecond value formatted locally by the terminal.
+ * `terminal: true` is the owner's read-level end-of-stream marker signaling that no further items will arrive on this
+ * append read (not a per-line display or author styling attribute).
+ */
+export const panelLogEntrySchema = z.object({
+  timestamp: z.number().int().nonnegative().optional(),
+  level: panelLogLevelSchema.optional(),
+  message: z.string(),
+  terminal: z.literal(true).optional(),
+}).strict();
+export type PanelLogEntry = z.infer<typeof panelLogEntrySchema>;
 
 const simpleControls = [
   z.object({
@@ -293,6 +329,8 @@ const simpleControls = [
     /** JSON source edits the owner's JSON value, with a parse error on this field. */
     language: z.enum(["javascript", "json", "markdown", "html", "python", "text"]),
   }).strict(),
+  /** A multi-file code bundle edited as `Array<{ path: string; content: string }>`. */
+  z.object({ kind: z.literal("code-files") }).strict(),
   /** Each editable row is one string in the owner's JSON array. */
   z.object({ kind: z.literal("string-array") }).strict(),
   z.object({

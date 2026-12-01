@@ -1,4 +1,4 @@
-import { defineComponent, h } from "vue";
+import { defineComponent, h, onMounted } from "vue";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount } from "@vue/test-utils";
 import { createMemoryHistory, createRouter } from "vue-router";
@@ -43,6 +43,8 @@ afterEach(() => {
   hostState.requests.length = 0;
   hostState.fetchMock = null;
   vi.restoreAllMocks();
+  localStorage.clear();
+  sessionStorage.clear();
   document.body.innerHTML = "";
 });
 
@@ -164,4 +166,59 @@ describe("BusinessWorkbench display-skill forwarding", () => {
     expect(display.pageSkill.value).toBeNull();
     expect(agentRequests().at(-1)).toBe("/agents");
   });
+
+  it.each([
+    { applicationId: "agents", remembered: true },
+    { applicationId: "operations", remembered: false },
+  ])("uses the remembered agent only in the agents platform host ($applicationId)", async ({ applicationId, remembered }) => {
+    localStorage.setItem("ontomato.workbench.agent", assistant.id);
+    const patches: Record<string, unknown>[] = [];
+    let receivedArtifactActions: unknown;
+    const ConversationDouble = defineComponent({
+      props: { chat: { type: Object, required: true } },
+      emits: ["ready"],
+      setup(props, { emit, expose }) {
+        receivedArtifactActions = (props.chat as { artifactActions?: unknown }).artifactActions;
+        onMounted(() => emit("ready", true));
+        expose({
+          applyState: (patch: Record<string, unknown>) => patches.push(patch),
+          invoke: async () => null,
+          renderAgentPicker: () => null,
+        });
+        return () => h("div", { class: "conversation-double" });
+      },
+    });
+    hostState.fetchMock = async () => new Response(JSON.stringify({ sessions: [], nextCursor: null }), {
+      status: 200, headers: { "Content-Type": "application/json" },
+    });
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [{ ...platformRoutes.chat, component: { render: () => null } }],
+    });
+    await router.push(platformRoutes.chat.path);
+    await router.isReady();
+
+    const wrapper = mount(BusinessWorkbench, {
+      props: {
+        defaultLogo: "", defaultBrandName: "Ontomato", applicationId,
+        conversationPanel: ConversationDouble, usePlatformAppearance: false, showAgentSettings: false,
+      },
+      global: {
+        plugins: [i18n, ElementPlus, router],
+        provide: {
+          [ontologyServiceAccessKey as symbol]: openOntologyServiceAccess,
+          [platformPageAccessKey as symbol]: () => true,
+          [pilotPageKey as symbol]: () => () => null,
+        },
+      },
+    });
+    wrappers.push(wrapper);
+    await settle();
+
+    expect(patches[0]?.agentTarget).toEqual(remembered
+      ? { className: "platform:AgentDefinition", primaryKey: assistant.id }
+      : null);
+    expect((receivedArtifactActions as { name?: string } | undefined)?.name).toBe("WorkbenchArtifactActions");
+  });
+
 });

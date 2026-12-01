@@ -147,7 +147,6 @@ it("carries a preview run's identity on every callback request, however the requ
 it("carries the same identity on reads, building and other workflow calls, ignoring what the caller supplied", async () => {
   expect(await callback("ontology/ontology/query/execute-dsl", "POST", { [EXECUTION_CONTEXT_HEADER]: marked }))
     .toEqual([`java POST /ontology/query/execute-dsl ${marked}`]);
-  expect(await callback("ontology/writeFunctionOperation/query")).toEqual([`java POST /writeFunctionOperation/query ${marked}`]);
   expect(await callback("ontology/action/execute", "GET")).toEqual([`java GET /action/execute ${marked}`]);
   expect(await callback("ontology/action/trial")).toEqual([`java POST /action/trial ${marked}`]);
   expect(await callback("ontology/function/save", "POST", { [EXECUTION_CONTEXT_HEADER]: '{"kind":"live"}' }))

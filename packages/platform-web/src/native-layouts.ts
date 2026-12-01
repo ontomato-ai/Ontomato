@@ -40,25 +40,11 @@ const layouts: readonly (NativeLayout & { renderer: string })[] = [
   },
   {
     renderer: "operations",
-    // Operations diagnosis runs inside the shared platform frame: one menu lists remaining native pages and migrated
-    // panel entries together. Observers open on turn evidence; readers with user feedback alone open on feedback.
-    home: platformRoutes.turn.path,
+    // Operations diagnosis is a conversation application: its own shell column lists its registered pages. The platform
+    // only knows where the application opens; readers with feedback alone still fall back to that page.
+    home: platformRoutes.diagnosis?.path ?? "/ops/diagnosis",
     entryHome: platformRoutes.feedback.path,
-    sections: [
-      {
-        key: "operations:pages",
-        paths: [
-          platformRoutes.turn.path,
-          platformRoutes.test.path,
-          platformRoutes.results.path,
-          platformRoutes.cases.path,
-          platformRoutes.logs.path,
-          platformRoutes.dsl.path,
-          platformRoutes.opsKnowledge.path,
-          platformRoutes.feedback.path,
-        ],
-      },
-    ],
+    sections: [],
   },
   {
     renderer: "dashboards",

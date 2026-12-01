@@ -34,8 +34,8 @@ export interface ManagerRequestContext {
   readonly dataFallbacks: ManagerDataFallbacks;
 }
 
-/** 401 means authentication expired and 402 a license failure; the host decides how to handle them. */
-export type ManagerAuthFailureStatus = 401 | 402;
+/** 401 means authentication expired; the host decides how to handle it. */
+export type ManagerAuthFailureStatus = 401;
 
 function credentialIdentity(credential: ManagerCredential | null) {
   if (!credential) return null;
@@ -248,7 +248,7 @@ export function createManagerRequest(
     };
     const response = context.transport?await context.transport(path,requestInit,service):await fetch(`${context.apiBase}${service}${path}`,requestInit);
     assertCurrent();
-    if (response.status === 401 || response.status === 402) onAuthFailure(response.status);
+    if (response.status === 401) onAuthFailure(response.status);
     if (!response.ok) {
       const body = await response.json().catch(() => null);
       assertCurrent();

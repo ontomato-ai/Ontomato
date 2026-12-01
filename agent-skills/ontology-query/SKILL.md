@@ -74,7 +74,11 @@ without adding a leading slash.
   `phrase` or `fuzzy`) and `boost` (the weight).
 - Vector `vector.properties` uses `operator: "logic"` and an `and` or `or`
   array. Each entry takes a vector `field`, a text `query` and optional
-  `topK` (1–50, default 20).
+  `topK` (1–50, default 20). It finds the `topK` files of that field nearest
+  to `query` across the whole class and keeps the objects that own them; an
+  object that owns several of those files counts once, so fewer than `topK`
+  objects can match. The search has no relevance threshold and returns no
+  score: the nearest files come back even when none is about the query.
 - Time-series `timeseries.properties` uses `operator: "logic"` and an
   `and` or `or` array. Each entry names a bucket `field` and gives a
   `time_range`, `conditions` and a nonempty `asserts` array. The range has
@@ -116,8 +120,11 @@ without adding a leading slash.
   declared type.
 - To return a vector field or a bucket, project it into a temporary table
   first. For vectors, the later projection may specify `query` and optional
-  `topK` to return matching files. A vector projection without `query`
-  returns all files. Results with a query use similarity order unless sort
+  `topK` to return matching files: it finds files the same way as a vector
+  condition, keeps only the rows whose object owns one of them, and lists
+  each row's matching files nearest first. A vector projection without `query`
+  returns all files; each returned file entry carries `path`, `text`, and
+  optional `name` when an original filename was saved. Results with a query use similarity order unless sort
   is specified. A bucket projection may specify `time_range` and metric
   `conditions` as above; add `function` and `interval` to aggregate
   within the bucket. Output includes the timestamp, metric name, value and
@@ -262,8 +269,8 @@ names from your schema.
 
 Run `execute-dsl @query.json`. The Java endpoint takes one DSL object and gets
 the identity and domain from credentials. Read rows at `data[0].answer`. Each
-row is keyed by its output `as` names. Inside a query package,
-`execute_dsl_file` already returns those rows. Preserve nulls and source
+row is keyed by its output `as` names. A Python Function calls
+`query_runtime.query(dsl)` with the DSL dictionary to get the same row array. Preserve nulls and source
 limits. A capped response can include `truncated: true`, `rowLimit` and
 `truncationHint` in `data[0]`. An empty partial result does not establish that
 no matching objects exist.

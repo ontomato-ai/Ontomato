@@ -28,7 +28,8 @@ vi.mock("../../infrastructure/postgres", () => ({
 vi.mock("../../infrastructure/agent-runtime/client", () => ({ RuntimeClient: class {
   async checkChatModelSelections(selections: { modelId: string | null; reasoningLevel?: string }[]) {
     return selections.map(({ modelId, reasoningLevel }) => ({
-      modelAllowed: modelId === null || modelId === "configured", reasoningAllowed: reasoningLevel !== "max",
+      modelAllowed: modelId === null || modelId === "configured",
+      reasoningAllowed: modelId === null ? reasoningLevel === undefined : reasoningLevel !== "max",
     }));
   }
 } }));
@@ -486,6 +487,9 @@ describe("agent definitions on PostgreSQL", () => {
     const thinking = { modelId: "configured", reasoningLevel: "low" } as const;
     expect((await saveAgentDefinition(id, { ...input, modelSelection: thinking }, owner, {})).modelSelection).toEqual(thinking);
     await expect(saveAgentDefinition(id, { ...input, modelSelection: { modelId: "configured", reasoningLevel: "max" } }, owner, {}))
+      .rejects.toMatchObject({ status: 400 });
+    // Following the domain default takes its level too: a level of its own is refused.
+    await expect(saveAgentDefinition(id, { ...input, modelSelection: { modelId: null, reasoningLevel: "low" } }, owner, {}))
       .rejects.toMatchObject({ status: 400 });
   });
   it("checks an agent operation's skill selection as the initiator and its execution settings as the executor", async () => {

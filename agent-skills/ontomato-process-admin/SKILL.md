@@ -295,10 +295,9 @@ node client.mjs grant-save '{
 
 动作定义格式、Python 协议头、参数规则，沿用 `ontomato-workflow-maker` 的约定。本技能只强调与固定流程相关的硬约束：
 
-- `code` 第一行必须是 `# ontomato-python:2`。
+- 每个动作必须内嵌 `function`，代码以统一文件数组 `function.files`（`[{"path": "main.py", "content": "..."}]`，可含辅助 `.py`/`.json` 文件）提交，入口文件 `main.py` 第一行必须是 `# ontomato-python:2`。
 - `function.operation` 只能是 `OPERATION_WRITE`。
 - `status=PUBLISHED` 才可执行；`PUBLISHED` 后代码冻结，要改就新建动作。
-- 每个动作必须内嵌 `function`。
 - 参数类型目前用 `TYPE_STRING`。
 - 审批动作必须接受 `run_id`（业务对象 id）、`decision`（approved/rejected）、`comment`，并回写业务状态/当前节点/审批人。
 - `submissionCriteria` 是“现在是不是你的回合”的判定：状态、当前节点、负责人等。
@@ -628,7 +627,7 @@ node client.mjs trigger-run <triggerId>
 18. 任务触发支持时间条件。
 19. 已发布、启用且未被系统暂停的定义才会到点执行。
 20. `workflow/query` 不返回步骤级 input/executor/assignee；运行输入在创建 Run 时给。
-21. 域管理员的初始密码由 `DomainSvcImpl.create` 固定为 `admin`（本地/测试用；生产要改）。
+21. 建域时须在 `domain-create` 中显式传入 `adminPassword`（脚本会拉取当前实例公钥加密传输），平台不再设置固定默认密码。
 22. 组织授权的 `self_*` 按 recipient 的基组织解析，不填 targetId/userId。
 23. 跨源不能 JOIN；账本是 Praxis 的独立 schema，业务对象与账本两步查。
 24. 本技能不创建用户；成员必须是域内已有主体（`subjects`）。

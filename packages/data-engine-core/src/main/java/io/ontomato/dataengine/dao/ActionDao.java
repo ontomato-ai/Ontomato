@@ -20,12 +20,10 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.alibaba.fastjson2.JSON;
-import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
 import com.alibaba.fastjson2.JSONWriter.Feature;
 import com.pgvector.PGvector;
 import io.ontomato.dataengine.bean.action.Action;
-import io.ontomato.dataengine.bean.action.BusinessMeaning;
 import io.ontomato.dataengine.bean.function.Function;
 import io.ontomato.dataengine.bean.function.Parameter;
 import io.ontomato.dataengine.service.ai.EmbeddingService;
@@ -56,7 +54,7 @@ public class ActionDao extends BaseDao {
 
 	private static final String TABLE_NAME = "action";
 
-	private static final String COLUMNS = "id, name, description, origin, function_id, code_segments, business_meaning, code_hash, explanation_version, status, class_names, domain_id, submission_criteria, target, create_timestamp, modify_timestamp, created_by, reviewed_by, approval_mode, adopted, coauthor_ids";
+	private static final String COLUMNS = "id, name, description, origin, function_id, status, class_names, domain_id, submission_criteria, target, create_timestamp, modify_timestamp, created_by, reviewed_by, approval_mode, adopted, coauthor_ids";
 	private static final String DIRECTORY_COLUMNS = "id, name, status, created_by, coauthor_ids";
 
 	@PostConstruct
@@ -73,10 +71,6 @@ public class ActionDao extends BaseDao {
 						+ "description TEXT, "
 						+ "origin VARCHAR(32), "
 						+ "function_id VARCHAR(64), "
-						+ "code_segments TEXT, "
-						+ "business_meaning TEXT, "
-						+ "code_hash VARCHAR(64), "
-						+ "explanation_version INTEGER, "
 						+ "status VARCHAR(64), "
 						+ "class_names TEXT, "
 						+ "submission_criteria TEXT, "
@@ -91,8 +85,6 @@ public class ActionDao extends BaseDao {
 						+ "brief TEXT, "
 						+ "brief_vector vector"
 						+ ")");
-		jdbcTemplate.execute("ALTER TABLE " + TABLE_NAME + " ADD COLUMN IF NOT EXISTS code_hash VARCHAR(64)");
-		jdbcTemplate.execute("ALTER TABLE " + TABLE_NAME + " ADD COLUMN IF NOT EXISTS explanation_version INTEGER");
 		jdbcTemplate.execute("ALTER TABLE " + TABLE_NAME + " ADD COLUMN IF NOT EXISTS submission_criteria TEXT");
 		jdbcTemplate.execute("ALTER TABLE " + TABLE_NAME + " ADD COLUMN IF NOT EXISTS created_by VARCHAR(64)");
 		jdbcTemplate.execute("ALTER TABLE " + TABLE_NAME + " ADD COLUMN IF NOT EXISTS reviewed_by VARCHAR(64)");
@@ -143,6 +135,13 @@ public class ActionDao extends BaseDao {
 		return persist(action, buildBrief(action.getName(), action.getDescription()), null, true);
 	}
 
+	public Action insertDomainConfig(Action action, String brief, String vector) {
+		if (insert(action, brief, vector, "ON CONFLICT (id) DO NOTHING") == 0)
+			throw new OwnerFieldRefusal("ACTION_ID_CONFLICT", "/id", "invalid_option",
+					"Action ID is already in use");
+		return action;
+	}
+
 	private Action persist(Action action, String brief, PGvector vector, boolean preserveVector) {
 		if (action.getId() == null) {
 			action.setId(UUID.randomUUID().toString());
@@ -152,13 +151,9 @@ public class ActionDao extends BaseDao {
 			action.setCreateTimestamp(now);
 		}
 		action.setModifyTimestamp(now);
-		Function function = action.getFunction();
-		String classNamesStr = buildClassNamesStr(function);
-
-		jdbcTemplate.update(
-				"INSERT INTO " + TABLE_NAME + " (" + COLUMNS + ", brief, brief_vector) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::vector) "
-						+ "ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, description = EXCLUDED.description, "
-						+ "origin = EXCLUDED.origin, function_id = EXCLUDED.function_id, code_segments = EXCLUDED.code_segments, business_meaning = EXCLUDED.business_meaning, code_hash = EXCLUDED.code_hash, explanation_version = EXCLUDED.explanation_version, "
+		insert(action, brief, vector,
+				"ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, description = EXCLUDED.description, "
+						+ "origin = EXCLUDED.origin, function_id = EXCLUDED.function_id, "
 						+ "status = EXCLUDED.status, class_names = EXCLUDED.class_names, domain_id = EXCLUDED.domain_id, submission_criteria = EXCLUDED.submission_criteria, target = EXCLUDED.target, "
 						+ "create_timestamp = EXCLUDED.create_timestamp, modify_timestamp = EXCLUDED.modify_timestamp, "
 						// created_by is deliberately absent: it records the first save and must survive later ones.
@@ -167,15 +162,23 @@ public class ActionDao extends BaseDao {
 						// An update that omits approvalMode must not silently open the gate.
 						+ "approval_mode = COALESCE(EXCLUDED.approval_mode, action.approval_mode), "
 						+ "adopted = action.adopted OR EXCLUDED.adopted, coauthor_ids = COALESCE(EXCLUDED.coauthor_ids, action.coauthor_ids), "
-						+ "brief = EXCLUDED.brief, brief_vector = CASE WHEN ? AND action.brief = EXCLUDED.brief "
-						+ "THEN action.brief_vector ELSE EXCLUDED.brief_vector END",
+						+ "brief = EXCLUDED.brief, brief_vector = "
+						+ (preserveVector ? "CASE WHEN action.brief = EXCLUDED.brief "
+								+ "THEN action.brief_vector ELSE EXCLUDED.brief_vector END" : "EXCLUDED.brief_vector"));
+		return action;
+	}
+
+	private int insert(Action action, String brief, Object vector, String onConflict) {
+		Function function = action.getFunction();
+		String classNamesStr = buildClassNamesStr(function);
+		return jdbcTemplate.update(
+				"INSERT INTO " + TABLE_NAME + " (" + COLUMNS + ", brief, brief_vector) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::vector) "
+						+ onConflict,
 				action.getId(), action.getName(), action.getDescription(), action.getOrigin(),
-				function.getId(), JSON.toJSONString(action.getCodeSegments(), Feature.WriteMapNullValue), JSON.toJSONString(action.getBusinessMeaning(), Feature.WriteMapNullValue),
-				action.getCodeHash(), action.getExplanationVersion(),
+				function.getId(),
 				action.getStatus(), classNamesStr, action.getDomainId(), JSON.toJSONString(action.getSubmissionCriteria(), Feature.WriteMapNullValue),
 				action.getTarget() == null ? null : JSON.toJSONString(action.getTarget()), action.getCreateTimestamp(), action.getModifyTimestamp(),
-				action.getCreatedBy(), action.getReviewedBy(), action.getApprovalMode(), action.isAdopted(), action.getCoauthorIds() == null ? null : JSON.toJSONString(action.getCoauthorIds()), brief, vector, preserveVector);
-		return action;
+				action.getCreatedBy(), action.getReviewedBy(), action.getApprovalMode(), action.isAdopted(), action.getCoauthorIds() == null ? null : JSON.toJSONString(action.getCoauthorIds()), brief, vector);
 	}
 
 	private String buildClassNamesStr(Function function) {
@@ -233,10 +236,16 @@ public class ActionDao extends BaseDao {
 	}
 
 	public void updateExplanation(Action action) {
-		jdbcTemplate.update("UPDATE " + TABLE_NAME
-				+ " SET code_segments = ?, business_meaning = ?, code_hash = ?, explanation_version = ? WHERE id = ?",
-				JSON.toJSONString(action.getCodeSegments()), JSON.toJSONString(action.getBusinessMeaning()),
-				action.getCodeHash(), action.getExplanationVersion(), action.getId());
+		Function function = action.getFunction();
+		if (function == null || function.getId() == null) return;
+		functions.updateExplanation(
+				function.getId(),
+				function.getDomainId() != null ? function.getDomainId() : action.getDomainId(),
+				function.getCodeSegments(),
+				function.getBusinessMeaning(),
+				null,
+				function.getCodeHash(),
+				function.getExplanationVersion());
 	}
 
 	public Action updateStatus(Action action) {
@@ -517,12 +526,6 @@ public class ActionDao extends BaseDao {
 		action.setName(rs.getString("name"));
 		action.setDescription(rs.getString("description"));
 		action.setOrigin(rs.getString("origin"));
-		String codeSegments = rs.getString("code_segments");
-		action.setCodeSegments(codeSegments == null ? null : JSONArray.parseArray(codeSegments));
-		String business_meaning = rs.getString("business_meaning");
-		action.setBusinessMeaning(business_meaning == null ? null : JSONObject.parseObject(business_meaning, BusinessMeaning.class));
-		action.setCodeHash(rs.getString("code_hash"));
-		action.setExplanationVersion(rs.getObject("explanation_version") == null ? null : rs.getInt("explanation_version"));
 		action.setStatus(rs.getString("status"));
 		action.setCreateTimestamp(rs.getObject("create_timestamp") == null ? null : rs.getLong("create_timestamp"));
 		action.setModifyTimestamp(rs.getObject("modify_timestamp") == null ? null : rs.getLong("modify_timestamp"));

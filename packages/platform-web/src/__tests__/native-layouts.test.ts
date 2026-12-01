@@ -167,7 +167,7 @@ it("propagates framePanelId and leaves panel application menus to their frame pa
   expect(single.groups).toEqual([]);
 });
 
-describe("the operations application's dedicated frame", () => {
+describe("the operations conversation application", () => {
   const catalog = catalogFixture();
   const filterPanelUses = (granted: readonly string[]) =>
     catalog.map(app => {
@@ -186,18 +186,16 @@ describe("the operations application's dedicated frame", () => {
 
   it("opens on user feedback for a reader who holds only user-feedback", () => {
     const feedbackOnly = operations(["user-feedback"]);
-    expect(feedbackOnly.framePanelId).toBe("builtin-product-ops-frame");
+    expect(feedbackOnly.framePanelId).toBeUndefined();
     expect(feedbackOnly.home).toBe("/ops/feedback");
-    expect(feedbackOnly.groups!.flatMap((group) => group.pages.map((page) => page.id))).toEqual(["/ops/feedback"]);
+    expect(feedbackOnly.groups).toEqual([]);
   });
 
-  it("opens on turn evidence for an observer with dedicated ops-frame and lists menu entries including feedback when granted", () => {
+  it("opens on the diagnosis conversation for an observer and leaves the entries to the conversation shell", () => {
     const observer = operations(["observer", "user-feedback"]);
-    expect(observer.framePanelId).toBe("builtin-product-ops-frame");
-    expect(observer.home).toBe("/ops/turn");
-    const pageIds = observer.groups!.flatMap((group) => group.pages.map((page) => page.id));
-    expect(pageIds).toEqual(expect.arrayContaining(["/ops/turn", "/ops/knowledge", "/ops/feedback"]));
-    expect(pageIds).not.toContain("/ops/diagnosis");
+    expect(observer.framePanelId).toBeUndefined();
+    expect(observer.home).toBe("/ops/diagnosis");
+    expect(observer.groups).toEqual([]);
   });
 
   it("does not open on user feedback for a reader the catalogue gives no such entry", () => {

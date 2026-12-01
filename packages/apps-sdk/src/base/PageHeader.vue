@@ -10,7 +10,8 @@ import type { PageHeaderDraft, PageHeaderLabels } from "./page-header-types";
  * right-side actions/controls (`#actions` or default slot), and an optional Save/Discard draft group (`draft`).
  *
  * A nested panel keeps its header slots mounted (so projections placed in `#title` stay active) while hiding the heading
- * by default via `.nested`; an embedding panel can reveal the heading with CSS on the published style parts.
+ * by default via `.nested`; the panel placing `<page-header>` can reveal its own heading with CSS on the published style
+ * parts (an outer panel's CSS stops at the nested panel boundary and cannot reach it).
  */
 const props = withDefaults(
   defineProps<{
@@ -545,7 +546,8 @@ function handleSave() {
 }
 
 /* Nested panels keep header slots mounted while hiding the heading by default.
-   :where() keeps specificity minimal so an embedding panel can reveal the heading with ordinary part selectors. */
+   :where() keeps specificity minimal so the panel placing <page-header> can reveal its own heading with ordinary part
+   selectors (an outer panel's CSS stops at the nested panel boundary and cannot reach it). */
 :where(.sdk-page-header.nested) .sdk-page-header-text {
   display: none;
 }

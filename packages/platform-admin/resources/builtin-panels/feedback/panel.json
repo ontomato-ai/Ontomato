@@ -53,41 +53,47 @@
               "key": "updatedAt",
               "kind": "time",
               "timeFormat": "datetime",
-              "width": 180
+              "width": 160
             },
             {
               "key": "sourceType",
-              "width": 120
+              "width": 80,
+              "minContainerWidth": 561
             },
             {
               "key": "rating",
               "kind": "tag",
-              "width": 100
+              "width": 72
             },
             {
               "key": "userId",
-              "width": 150
+              "width": 96,
+              "minContainerWidth": 721
             },
             {
               "key": "turnKey",
-              "minWidth": 180
+              "minWidth": 180,
+              "wrap": true
             },
             {
               "key": "userInputPreview",
-              "minWidth": 220
+              "minWidth": 220,
+              "minContainerWidth": 961
             },
             {
               "key": "assistantOutputPreview",
-              "minWidth": 240
+              "minWidth": 240,
+              "minContainerWidth": 1401
             },
             {
               "key": "feedbackTextPreview",
-              "minWidth": 220
+              "minWidth": 220,
+              "minContainerWidth": 1201
             }
           ],
           "rowActions": {
             "labelKey": "panel.detail",
-            "width": 90,
+            "width": 72,
             "fixed": "right",
             "items": [
               {

@@ -509,6 +509,23 @@ test("panel records carry optional className and strongly typed field values", a
   }).success, false);
   assert.equal(panelRecordFieldValueSchema.safeParse({ kind: "json", value: { ok: true }, extra: 1 }).success, false);
   assert.equal(panelRecordFieldValueSchema.safeParse({ kind: "json", value: Number.POSITIVE_INFINITY }).success, false);
+  assert.equal(panelRecordFieldValueSchema.safeParse({
+    kind: "files",
+    files: [{ name: "paper.pdf", url: "https://example.test/paper.pdf", excerpt: "opening" }],
+  }).success, true);
+  assert.equal(panelRecordFieldValueSchema.safeParse({
+    kind: "files",
+    files: [{ url: "https://example.test/paper.pdf" }],
+  }).success, true);
+  assert.equal(panelRecordFieldValueSchema.safeParse({ kind: "files", files: [] }).success, false);
+  assert.equal(panelRecordFieldValueSchema.safeParse({
+    kind: "files",
+    files: [{ name: "", url: "https://example.test/paper.pdf" }],
+  }).success, false);
+  assert.equal(panelRecordFieldValueSchema.safeParse({
+    kind: "files",
+    files: [{ url: "https://example.test/paper.pdf", mime: "application/pdf" }],
+  }).success, false);
   assert.equal(panelRecordFieldValueSchema.safeParse([{ kind: "localized", values: { en: "nested" } }]).success, false);
   assert.equal(panelRecordFieldValueSchema.safeParse([{ kind: "json", value: {} }]).success, false);
   assert.equal(panelRecordFieldValueSchema.safeParse([null]).success, false);
@@ -619,6 +636,26 @@ test("panelRecordFieldText formats scalars, localized maps, references, arrays a
     "core, 3, true, SQL, sk-2",
   );
   assert.equal(panelRecordFieldText([]), "");
+
+  // File lists use owner-supplied names for text extraction; unnamed entries become a count instead of exposing URLs.
+  assert.equal(
+    panelRecordFieldText({ kind: "files", files: [
+      { name: "paper one.pdf", url: "https://example.test/1.pdf" },
+      { name: "paper two.pdf", url: "https://example.test/2.pdf" },
+    ] }),
+    "paper one.pdf, paper two.pdf",
+  );
+  assert.equal(
+    panelRecordFieldText({ kind: "files", files: [
+      { url: "https://example.test/1.pdf" },
+      { url: "https://example.test/2.pdf" },
+    ] }, "zh-CN"),
+    "2 份文档",
+  );
+  assert.equal(
+    panelRecordFieldText({ kind: "files", files: [{ url: "https://example.test/1.pdf" }] }, "en"),
+    "1 document",
+  );
 
   // Structured JSON payloads: scalar to string, null to empty string, object/array via JSON.stringify.
   assert.equal(panelRecordFieldText({ kind: "json", value: null }), "");
@@ -2229,31 +2266,42 @@ test("a panel download validates the same basename and media type for the file a
   assert.equal(panelReadOperationResultSchema.safeParse({ kind: "file", name: pdf.suggestedName, mime: pdf.mime }).success, true);
 });
 
-test("an upload declaration names a file input whose value is a staged upload, and the confirmation names the file", async () => {
+test("an upload declaration names JSON Pointer file inputs whose values are staged uploads, and the confirmation names the files", async () => {
   const {
-    PANEL_UPLOAD_MAX_BYTES, panelFileInputSchema, panelUploadAccepted, panelUploadDeclarationSchema, panelUploadExtensions,
-    panelUploadReceiptSchema,
+    PANEL_UPLOAD_MAX_BYTES, panelFileInputSchema, panelUploadAccepted, panelUploadDeclarationSchema,
+    panelUploadDeclarationsSchema, panelUploadExtensions, panelUploadPointer, panelUploadReceiptSchema,
+    readPanelUploadInput, writePanelUploadInput,
   } = await import("./panel-upload");
   const { panelHumanOperationConfirmationSchema, panelUploadRequestSchema } = await import("./panel-agent");
   const { panelOperationDeclarationSchema, describePanelOperationFromDeclaration } = await import("./panel-operations");
-  const declaration = { input: "file", accept: [{ mime: "application/zip", extension: ".zip" }], maxBytes: 20 * 1024 * 1024 };
+  const declaration = { input: "/file", accept: [{ mime: "application/zip", extension: ".zip" }], maxBytes: 20 * 1024 * 1024 };
   assert.deepEqual(panelUploadDeclarationSchema.parse(declaration), declaration);
+  const optionalAccept = { input: "/values/doc", maxBytes: 10 * 1024 * 1024 };
+  assert.deepEqual(panelUploadDeclarationSchema.parse(optionalAccept), optionalAccept);
+  assert.equal(panelUploadAccepted(optionalAccept, "notes.pdf")?.mime, "application/octet-stream");
+  assert.deepEqual(panelUploadExtensions(optionalAccept), []);
   for (const invalid of [
-    { maxBytes: PANEL_UPLOAD_MAX_BYTES + 1 }, { accept: [] }, { accept: undefined },
+    { input: "file" }, { input: "" }, { input: "/values/~2bad" },
+    { maxBytes: PANEL_UPLOAD_MAX_BYTES + 1 }, { accept: [] },
     { accept: [{ mime: "application/zip", extension: "zip" }] },
   ])
     assert.equal(panelUploadDeclarationSchema.safeParse({ ...declaration, ...invalid }).success, false);
+  assert.equal(panelUploadDeclarationsSchema.safeParse([]).success, false);
+  assert.equal(panelUploadDeclarationsSchema.safeParse([optionalAccept, optionalAccept]).success, false);
   assert.equal(panelUploadAccepted(declaration, "Report.ZIP")?.mime, "application/zip");
   assert.equal(panelUploadAccepted(declaration, "report.zip.exe"), undefined);
+  assert.equal(panelUploadPointer(["values", "a/b~c"]), "/values/a~1b~0c");
+  const nested = writePanelUploadInput({}, "/values/a~1b~0c", { kind: "upload", uploadId: "00000000-0000-4000-8000-000000000001" });
+  assert.deepEqual(readPanelUploadInput(nested, "/values/a~1b~0c"), { kind: "upload", uploadId: "00000000-0000-4000-8000-000000000001" });
   const stage = panelOperationDeclarationSchema.parse({
     id: "agentSessions.stageFile", kind: "action", effect: "write", batch: false,
     target: { source: "input", input: "session" }, inputSchema: { type: "object" },
-    upload: { input: "file", accept: "any", maxBytes: PANEL_UPLOAD_MAX_BYTES },
+    uploads: [{ input: "/file", accept: "any", maxBytes: PANEL_UPLOAD_MAX_BYTES }],
   });
   const descriptor = describePanelOperationFromDeclaration(stage, { label: "Stage file", resultSchema: {} });
   assert.deepEqual(descriptor.target, { source: "input", input: "session" });
-  assert.equal(panelUploadAccepted(descriptor.upload!, "README")?.mime, "application/octet-stream");
-  assert.deepEqual(panelUploadExtensions(descriptor.upload!), []);
+  assert.equal(panelUploadAccepted(descriptor.uploads![0]!, "README")?.mime, "application/octet-stream");
+  assert.deepEqual(panelUploadExtensions(descriptor.uploads![0]!), []);
 
   const uploadId = "00000000-0000-4000-8000-000000000001";
   assert.deepEqual(panelFileInputSchema.parse({ kind: "upload", uploadId }), { kind: "upload", uploadId });
@@ -2267,13 +2315,48 @@ test("an upload declaration names a file input whose value is a staged upload, a
 
   const operation = { applicationId: "skills", useId: "library", operationId: "list.import" };
   assert.deepEqual(panelUploadRequestSchema.parse({ operation }), { operation });
+  const targetedRequest = {
+    operation, input: "/values/doc",
+    target: { kind: "object", objectType: "/Invoice", primaryKey: "inv-1" },
+  };
+  assert.deepEqual(panelUploadRequestSchema.parse(targetedRequest), targetedRequest);
   const { uploadId: _id, ...file } = receipt;
   const confirmation = {
-    kind: "impact", upload: file,
+    kind: "impact", uploads: [file],
     impact: { summary: "Overwrites skill Alpha", total: 1, objects: [{ target: { objectType: "skill", primaryKey: "alpha" }, label: "Alpha" }] },
   };
   assert.deepEqual(panelHumanOperationConfirmationSchema.parse(confirmation), confirmation);
-  assert.equal(panelHumanOperationConfirmationSchema.safeParse({ ...confirmation, upload: receipt }).success, false);
+  assert.equal(panelHumanOperationConfirmationSchema.safeParse({ ...confirmation, uploads: [receipt] }).success, false);
+  assert.equal(panelHumanOperationConfirmationSchema.safeParse({ ...confirmation, uploads: [] }).success, false);
+  assert.equal(clientSends(["Action:act-1"], "POST", "", "/panel-operations/uploads"), true);
+  assert.equal(clientSends(["PlatformOperation:skills.import"], "POST", "", "/panel-operations/uploads"), true);
+
+  const { codeExecutionRequestSchema } = await import("./agent-runtime-code");
+  const { functionFilePathSchema, functionParameterSchema } = await import("./function-package");
+  const baseCodeExec = {
+    language: "python" as const,
+    locale: "en",
+    files: [
+      { path: "main.py", content: "# ontomato-python:2\nprint('ok')" },
+      { path: "_uploads/doc/sample.pdf", content: Buffer.from("%PDF-1.4").toString("base64"), encoding: "base64" as const },
+    ],
+    entry: "main.py",
+    arguments: [],
+    outputPaths: [],
+    environment: { values: {}, secrets: {} },
+    libraries: [],
+    limits: {},
+  };
+  assert.equal(codeExecutionRequestSchema.safeParse(baseCodeExec).success, true);
+  assert.equal(codeExecutionRequestSchema.safeParse({
+    ...baseCodeExec,
+    files: [{ path: "main.py", content: Buffer.from("print(1)").toString("base64"), encoding: "base64" }],
+  }).success, false);
+  for (const bad of ["_uploads", "_uploads/doc/file.pdf", "query_runtime.py"]) {
+    assert.equal(functionFilePathSchema.safeParse(bad).success, false);
+  }
+  assert.equal(functionParameterSchema.safeParse({ name: "doc", type: "TYPE_FILE", value: null }).success, true);
+  assert.equal(functionParameterSchema.safeParse({ name: "doc", type: "TYPE_VECTOR", value: null }).success, false);
 });
 
 test("a read-only trial carries the current draft and parameters without a write intent", () => {
@@ -2358,17 +2441,22 @@ test("a read-only trial carries the current draft and parameters without a write
   );
 });
 
-test("read result references keep the seven generic protocols, exact nominal pairing, and transparent binding semantics", async () => {
+test("read result references keep the generic protocols, exact nominal pairing, and transparent binding semantics", async () => {
   const { panelReadResultSchemas, sdkGenericPanelReadResultShapes } = await import("./panel-operations");
   const { sdkGenericPanelReadResultIds } = await import("./panel-operations");
+  const { panelLogEntrySchema } = await import("./panel-read-values");
   const {
     PANEL_RESULT_FROM_BINDING, panelComponentAcceptsResult, panelComponentResultsSchema,
     panelReadResultReferenceSchema,
   } = await import("./panel-read-results");
   assert.deepEqual([...sdkGenericPanelReadResultIds].sort(), [
-    "panelFormDescription", "panelGroupCounts", "panelOperationDescriptor", "panelOptionList",
+    "panelFormDescription", "panelGroupCounts", "panelLogEntry", "panelOperationDescriptor", "panelOptionList",
     "panelRecord", "panelRecordList", "panelRecordQuery",
   ]);
+  assert.equal(panelLogEntrySchema.safeParse({ message: "started" }).success, true);
+  assert.equal(panelLogEntrySchema.safeParse({ timestamp: 1700000000000, level: "info", message: "done", terminal: true }).success, true);
+  assert.equal(panelLogEntrySchema.safeParse({ time: "12:00:00", message: "legacy time rejected" }).success, false);
+  assert.equal(panelLogEntrySchema.safeParse({ message: "bad terminal", terminal: false }).success, false);
   assert.deepEqual(Object.keys(panelReadResultSchemas).sort(), [...sdkGenericPanelReadResultIds].sort());
   assert.deepEqual(Object.keys(sdkGenericPanelReadResultShapes).sort(), [...sdkGenericPanelReadResultIds].sort());
   for (const id of sdkGenericPanelReadResultIds) assert.equal(panelReadResultReferenceSchema.safeParse(id).success, true);
@@ -3312,8 +3400,8 @@ test("an object control must declare the child fields a reader fills", async () 
   const child = { ...editableField, path: "/mode", label: "Mode", valueSchema: { type: "string" }, control: { kind: "text" as const } };
   const baseField = {
     ...editableField,
-    path: "/function/queryPackage",
-    label: "Query package",
+    path: "/function/options",
+    label: "Options",
     valueSchema: { type: "object" },
     required: true,
   };
@@ -3327,6 +3415,10 @@ test("an object control must declare the child fields a reader fills", async () 
   assert.equal(parses({ kind: "object", fields: [child] }).success, true);
   // A whole JSON document a reader takes as source is a code control, not an object.
   assert.equal(parses({ kind: "code", language: "json" }).success, true);
+  const files = { ...baseField, path: "/function/files", label: "Files",
+    valueSchema: { type: "array", items: { type: "object" } } };
+  assert.equal(panelFormFieldSchema.safeParse({ ...files, control: { kind: "code-files" } }).success, true);
+  assert.equal(panelFormFieldSchema.safeParse({ ...files, control: { kind: "code-files", extra: true } }).success, false);
 });
 
 test("a Markdown string is a text control in its Markdown presentation, with no kind of its own", async () => {

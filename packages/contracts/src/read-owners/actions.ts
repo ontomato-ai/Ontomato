@@ -34,9 +34,9 @@ const actionExplanationShape = {
   meaning: "The data engine's structured explanation of one Action's code, including recursive segments, business meanings and source positions.",
 } as const;
 
-const actionAnnotatedCodeShape = {
+export const actionAnnotatedCodeShape = {
   id: "platform:Action/AnnotatedCode", schema: annotatedCodeSchema, replaces: ["annotatedCode"],
-  meaning: "Executable code annotated by the Action owner with one-based line ranges, localized labels, details and optional summary sections.",
+  meaning: "Executable code annotated by the owner with one-based line ranges, localized labels, details, optional output column lineage and optional summary sections.",
 } as const;
 
 export const actionAndWorkflowTypes: Readonly<Record<string, OwnerObjectDeclaration>> = {

@@ -5,6 +5,8 @@ import io.ontomato.dataengine.service.authorization.ManagementRequestAccess.Owne
 import io.ontomato.dataengine.service.authorization.CapabilityDefinitions;
 import io.ontomato.dataengine.service.authorization.AuthorizationService.SubjectContext;
 import io.ontomato.dataengine.service.authorization.DefinitionFirstPublication.Selection;
+import io.ontomato.dataengine.service.authorization.AuthorizationService.Create;
+import io.ontomato.dataengine.service.authorization.AuthorizationTypes.Kind;
 import io.ontomato.dataengine.service.authorization.AuthorizationTypes.Verb;
 import static io.ontomato.dataengine.service.authorization.CapabilityDefinitions.access;
 
@@ -19,6 +21,8 @@ import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.util.StringUtils;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
@@ -31,13 +35,20 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.ontomato.dataengine.bean.function.Function;
+import io.ontomato.dataengine.bean.function.FunctionFile;
+import io.ontomato.dataengine.bean.function.Parameter;
 import io.ontomato.dataengine.config.ControllerConst;
 import io.ontomato.dataengine.core.bean.User;
+import io.ontomato.dataengine.service.FunctionCodeExplanationService;
 import io.ontomato.dataengine.service.FunctionForm;
+import io.ontomato.dataengine.service.FunctionPackage;
+import io.ontomato.dataengine.service.FunctionReExplainJobService;
 import io.ontomato.dataengine.service.FunctionService;
 import io.ontomato.dataengine.service.LangService;
+import io.ontomato.dataengine.service.MetricViewService;
 import io.ontomato.dataengine.service.OwnerRefusal;
 import io.ontomato.dataengine.service.PanelFormFields;
+import io.ontomato.dataengine.service.agent.OntologyAgentStore.Owner;
 import io.ontomato.dataengine.util.SystemUtils;
 
 import lombok.extern.slf4j.Slf4j;
@@ -50,6 +61,9 @@ public class FunctionController {
 	@Autowired
 	private FunctionService functionService;
 
+	@Autowired
+	private MetricViewService metricViewService;
+
     @Autowired private CapabilityDefinitions definitions;
 
 	@Autowired
@@ -57,6 +71,12 @@ public class FunctionController {
 
 	@Autowired
 	private ObjectMapper objectMapper;
+
+	@Autowired(required = false)
+	private FunctionCodeExplanationService explanationService;
+
+	@Autowired(required = false)
+	private FunctionReExplainJobService reExplainJobService;
 
 	/**
 	 * The Function a save writes. A request that names its submittedFields changes only those: the saved Function, or a
@@ -80,6 +100,7 @@ public class FunctionController {
 		}
 		JSONObject values = PanelFormFields.withSubmitted(saved, param, submitted);
 		if (id != null) values.put("id", id);
+		if (param.containsKey("explanationRef")) values.put("explanationRef", param.get("explanationRef"));
 		return values;
 	}
 
@@ -90,15 +111,172 @@ public class FunctionController {
 		try {
 			User user = SystemUtils.getCurUser();
 			Selection publication = objectMapper.convertValue(param.get("publicationAccess"), Selection.class);
-            Function function = Function.fromInput(submittedValues(param, user.getDomainId(), lang));
+			String explanationRef = param.getString("explanationRef");
+			JSONObject values = submittedValues(param, user.getDomainId(), lang);
+            Function function = Function.fromInput(values);
 			function.setDomainId(user.getDomainId());
-			ret.put("data", withDisplay(publication == null ? functionService.save(function, lang) : functionService.save(function, lang, publication), lang));
+			Function saved = (explanationRef == null && publication == null)
+					? functionService.save(function, lang)
+					: (explanationRef == null
+							? functionService.save(function, lang, publication)
+							: functionService.save(function, explanationRef, lang, publication));
+			ret.put("data", withDisplay(saved, lang));
 			ret.put("success", true);
 		} catch (OwnerRefusal e) {
 			e.writeTo(ret);
 		} catch (org.springframework.web.server.ResponseStatusException e) {
             throw e;
         } catch (Exception e) {
+			log.error(e.getMessage(), e);
+			ret.put("success", false);
+			ret.put("message", e.getMessage());
+		}
+		return ret;
+	}
+
+	@PostMapping("/function/explainDraft")
+	@ResponseBody
+	public JSONObject explainDraft(
+			@RequestHeader(value = ControllerConst.LANG_HEADER_KEY, defaultValue = "en") String lang,
+			@RequestBody JSONObject param) {
+		JSONObject ret = new JSONObject();
+		try {
+			if (explanationService == null) {
+				throw new IllegalStateException("FunctionCodeExplanationService is not configured");
+			}
+			User user = SystemUtils.getCurUser();
+			String operation = param.getString("operation");
+			if (!Function.OPERATION_READ.equals(operation) && !Function.OPERATION_WRITE.equals(operation)) {
+				throw new OwnerRefusal("FUNCTION_OPERATION_INVALID", "operation: expected OPERATION_READ or OPERATION_WRITE");
+			}
+			requireDraftExplanation(param.getJSONObject("target"), operation, user);
+			List<FunctionFile> files = FunctionPackage.parseFilesInput(param.get("files"));
+			List<Parameter> parameters = param.get("parameters") == null
+					? List.of() : param.getList("parameters", Parameter.class);
+			JSONObject columnLabels = param.getJSONObject("columnLabels");
+			var explained = explanationService.explainDraft(
+					operation, files, parameters, columnLabels, new Owner(user.getId(), user.getDomainId()), lang);
+			JSONObject data = new JSONObject();
+			data.put("explanationRef", explained.explanationRef());
+			data.put("codeHash", explained.codeHash());
+			data.put("explanationVersion", explained.explanationVersion());
+			data.put("codeSegments", explained.codeSegments());
+			data.put("businessMeaning", explained.businessMeaning());
+			data.put("sourceAnalysis", explained.sourceAnalysis());
+			ret.put("data", data);
+			ret.put("success", true);
+		} catch (OwnerRefusal e) {
+			e.writeTo(ret);
+		} catch (org.springframework.web.server.ResponseStatusException e) {
+			throw e;
+		} catch (Exception e) {
+			log.error(e.getMessage(), e);
+			ret.put("success", false);
+			ret.put("message", e.getMessage());
+		}
+		return ret;
+	}
+
+	private void requireDraftExplanation(JSONObject target, String operation, User user) {
+		if (user == null || user.getDomainId() == null) {
+			throw new ResponseStatusException(HttpStatus.FORBIDDEN, "A current domain credential is required");
+		}
+		if (target == null) {
+			throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "An explanation target is required");
+		}
+		String domain = user.getDomainId();
+		String id = target.getString("id");
+		var subject = definitions.current();
+		String kind = target.getString("kind");
+		if ("metric".equals(kind) && Function.OPERATION_READ.equals(operation)) {
+			if (id == null) {
+				definitions.require(subject, new Create(Kind.METRIC));
+			} else {
+				var metric = metricViewService.queryById(id, domain);
+				if (metric == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Metric view not found");
+				definitions.require(subject, access(metric, Verb.EDIT));
+			}
+		} else if ("function".equals(kind)) {
+			if (id == null) {
+				definitions.require(subject, new Create(CapabilityDefinitions.functionKind(operation)));
+			} else {
+				var function = functionService.queryById(id);
+				if (function == null || !domain.equals(function.getDomainId()) || !operation.equals(function.getOperation())) {
+					throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Function not found");
+				}
+				definitions.require(subject, access(function, Verb.EDIT));
+			}
+		} else {
+			throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid explanation target");
+		}
+	}
+
+	@PostMapping("/function/reExplain")
+	@ResponseBody
+	public JSONObject reExplain(
+			@RequestHeader(value = ControllerConst.LANG_HEADER_KEY, defaultValue = "en") String lang,
+			@RequestBody(required = false) JSONObject param) {
+		JSONObject ret = new JSONObject();
+		try {
+			if (reExplainJobService == null) {
+				throw new IllegalStateException("FunctionReExplainJobService is not configured");
+			}
+			User user = SystemUtils.getCurUser();
+			List<String> ids = param == null ? null : param.getList("ids", String.class);
+			Boolean missingOnly = param == null ? null : param.getBoolean("missingOnly");
+			ret.put("data", reExplainJobService.start(ids, missingOnly == null || missingOnly, user, lang));
+			ret.put("success", true);
+		} catch (OwnerRefusal e) {
+			e.writeTo(ret);
+		} catch (org.springframework.web.server.ResponseStatusException e) {
+			throw e;
+		} catch (Exception e) {
+			log.error(e.getMessage(), e);
+			ret.put("success", false);
+			ret.put("message", e.getMessage());
+		}
+		return ret;
+	}
+
+	@GetMapping("/function/reExplain/latest")
+	@ResponseBody
+	public JSONObject reExplainLatest() {
+		JSONObject ret = new JSONObject();
+		try {
+			if (reExplainJobService == null) {
+				throw new IllegalStateException("FunctionReExplainJobService is not configured");
+			}
+			User user = SystemUtils.getCurUser();
+			ret.put("data", reExplainJobService.latest(user));
+			ret.put("success", true);
+		} catch (OwnerRefusal e) {
+			e.writeTo(ret);
+		} catch (org.springframework.web.server.ResponseStatusException e) {
+			throw e;
+		} catch (Exception e) {
+			log.error(e.getMessage(), e);
+			ret.put("success", false);
+			ret.put("message", e.getMessage());
+		}
+		return ret;
+	}
+
+	@GetMapping("/function/reExplain/{jobId}")
+	@ResponseBody
+	public JSONObject reExplainStatus(@PathVariable("jobId") String jobId) {
+		JSONObject ret = new JSONObject();
+		try {
+			if (reExplainJobService == null) {
+				throw new IllegalStateException("FunctionReExplainJobService is not configured");
+			}
+			User user = SystemUtils.getCurUser();
+			ret.put("data", reExplainJobService.status(jobId, user));
+			ret.put("success", true);
+		} catch (OwnerRefusal e) {
+			e.writeTo(ret);
+		} catch (org.springframework.web.server.ResponseStatusException e) {
+			throw e;
+		} catch (Exception e) {
 			log.error(e.getMessage(), e);
 			ret.put("success", false);
 			ret.put("message", e.getMessage());
@@ -241,6 +419,16 @@ public class FunctionController {
 	@Bean
 	WorkbenchPanelRead functionPanelCreateForm() {
 		return WorkbenchPanelRead.form("platform:Function", true, functionService::form);
+	}
+
+	@Bean
+	WorkbenchPanelRead functionPanelAnnotatedExplanation() {
+		return new WorkbenchPanelRead("platform:Function", "annotatedExplanation", (subject, parameters) -> {
+			String lang = LocaleContextHolder.getLocale().toLanguageTag();
+			Function function = requireFunction((String) parameters.get("primaryKey"), lang, subject, null);
+			return io.ontomato.dataengine.service.ActionDerivedPanelPresentation.forFunction(
+					objectMapper.valueToTree(function), key -> langService.get(lang, key));
+		});
 	}
 
 	private WorkbenchPanelRead functionCatalogueRead(String name, boolean paged) {

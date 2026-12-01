@@ -71,6 +71,8 @@ public class TestEnvController {
 		return ret;
 	}
 
+	private static final long MAX_IMPORT_FILE_BYTES = 10L * 1024L * 1024L;
+
 	@ManagementEndpoint(Operations.CHANGE)
 	@PostMapping("/testEnv/importData")
     @ResponseBody
@@ -78,6 +80,11 @@ public class TestEnvController {
 		JSONObject ret = new JSONObject();
 		InputStream is = null;
 		try {
+			if (file.getSize() > MAX_IMPORT_FILE_BYTES) {
+				ret.put("success", false);
+				ret.put("message", "File size exceeds 10MB limit");
+				return ret;
+			}
 			User user = SystemUtils.getCurUser();
 			is = file.getInputStream();
 			envService.importTestData(is, user.getDomainId());

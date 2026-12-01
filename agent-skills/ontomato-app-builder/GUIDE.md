@@ -55,11 +55,24 @@ A workspace is the application source tree. Business definitions remain in Java;
 
 ## Panels and application uses
 
+For conversations in an application, place the official `AgentChat` component, customize it with style overrides and slots, and request an enhancement to `AgentChat` if it lacks a capability the application needs.
+
 For an agent switcher, bind the official `AgentPicker` projection's `rows` to
 `AgentDefinition.conversationCandidates` and wire both `selected` ports to the chat's `agentTarget`.
 The `head` trigger fits the selected agent's name and chevron. Long names truncate to the available width. The menu shows each agent's avatar, name and description, with a check beside the current agent. Choosing an item updates the shared reference.
 For a separate heading, read `selectedAgentDisplay` for the active conversation's matching agent. This read-only output carries `{ id, name, icon }` for the selected authorized row or `null`. Keep the chooser's menu bound to its own candidates.
 See the [conversation workbench recipe](references/panel-authoring/recipes/conversation-workbench.md).
+
+For reply delivery controls, set `AgentChat` `config.resultActions: true`. When the selected session projection also
+declares `downloadReportPdf` and `createReportDashboard`, the built-in action row calls those owner operations. If an
+owner operation is absent, the same control uses `requestArtifactAction` to request a new run through the declared
+`send` operation; that request is available only while a session is selected, the chat is not busy, and the send is
+accepted as a run. PPT follows this same request path. The projection ref exposes
+`component.requestArtifactAction(message)` for an application-specific control that needs the same admission.
+
+`AgentChat` and `AgentArtifactPreview` use the host-provided artifact action component by default. A custom
+`#artifact-actions` slot takes precedence; omit the slot when the host actions are sufficient, and do not duplicate
+them inside a custom slot. See [conversation result actions](references/panel-authoring/recipes/conversation-workbench.md#conversation-result-actions).
 
 For a management page, pick a [page template](references/templates/README.md) (prefer
 [two-entry-catalog-detail](references/templates/two-entry-catalog-detail/README.md) for multi-column catalogs with
@@ -269,7 +282,7 @@ For built-in panel checks, see [platform development](references/platform-develo
 
 Prefer an existing interface. To create one, read `context` for its kind and write the definition yourself.
 
-For a MetricView, embed an `OPERATION_READ` Function with a complete `queryPackage`. When editing, start from `metric-view get` and carry the actual bindings you intend to keep. Run `metric-view generate` with that definition so Java tests the query package and bindings; pass `--save` only when authorized to persist the accepted definition.
+For a MetricView, embed an `OPERATION_READ` Function with `files` and top-level `parameters`. When editing, start from `metric-view get` and carry the actual bindings you intend to keep. Run `metric-view generate` with that definition so Java tests the query package and bindings; pass `--save` only when authorized to persist the accepted definition.
 
 For an Action, embed an `OPERATION_WRITE` Function with the Python protocol and explicit typed parameters described by the owner, and follow the single three-step lifecycle (`save` → `trial` → `publish`):
 
@@ -303,7 +316,7 @@ Positional names, IDs, paths, questions and descriptions are strings. Arguments 
 | --- | --- |
 | `schema`, `relationships` | At least one class name, sent as `classNames: string[]`. |
 | `execute-dsl` | Required DSL JSON, using the DSL endpoint's documented syntax. |
-| `function list/get/save/delete` | list filter defaults to `{}`; get/delete require an ID. save requires a Function object; READ uses queryPackage, WRITE uses Python v2 code. Parameter names/types/descriptions must have their declared JSON types. No boolean parameter type is added. |
+| `function list/get/save/delete` | list filter defaults to `{}`; get/delete require an ID. save requires a Function object; READ and WRITE use `files` and top-level `parameters`. A read Function can submit a single parameterless DSL JSON file. Other Functions use a protocol-v2 `main.py`. Parameter names/types/descriptions must have their declared JSON types. No boolean parameter type is added. |
 | `metric-view generate` | Required authored MetricView definition JSON. Use `metric-view generate --save` to persist a tested MetricView. |
 | `action trial` | Required saved Action `<id>`, optional `--sample <JSON or @file>` (defaults to empty sample, pure computation only) and optional `--parameters <JSON or @file>`. Calls `POST /action/trial` and exits non-zero if `passed === false`. |
 | `action` / `metric-view` `find/get/save/publish/delete` | find requires a class, optional question defaults to omitted. get/publish/delete require ID. save takes the full definition object, with the embedded Function. Action save returns immediately as `PENDING_REVIEW` and generates its code explanation in the background; `action publish` requires both a current explanation (`ACTION_EXPLANATION_REQUIRED`) and a passed trial for the current digest (`ACTION_TRIAL_REQUIRED` / `ACTION_TRIAL_FAILED`). Confirm `codeSegments` and `trialStatus: "passed"` via `action get <id>` before publishing through `/action/setStatus`. MetricView publish retains its definition-save path. |

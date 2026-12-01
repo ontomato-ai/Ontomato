@@ -144,7 +144,10 @@ export const workbenchApplications: BuiltinApplication[] = [
         "pageKey": "agents",
         "path": "/agents/chat",
         "panelId": "builtin-product-agents-conversation",
-        "inputs": { "diagnosisPath": { "literal": opsDiagnosisPath } },
+        "inputs": {
+          "diagnosisPath": { "literal": opsDiagnosisPath },
+          "sessionApplicationId": { "literal": "agents" },
+        },
         "pageComposer": "none",
         "names": agentPlatformNames,
       }, {
@@ -288,11 +291,10 @@ export const workbenchApplications: BuiltinApplication[] = [
       "entryKey": "operations",
       "path": "/ops",
       "renderer": "operations",
-      "home": "/ops/turn"
+      "home": "/ops/diagnosis"
     },
     "scheduleAdapter": "workbench:operations",
     "allowStandalone": false,
-    "framePanelId": "builtin-product-ops-frame",
     "declaration": {
       "names": {
         "en": "Operations diagnosis",
@@ -309,6 +311,7 @@ export const workbenchApplications: BuiltinApplication[] = [
         "zh-CN": "诊断智能体与服务故障"
       },
       "icon": "diagnosis",
+      "includePlatformAgentsInChat": false,
       "groups": [
         {
           "key": "autotest",
@@ -338,7 +341,18 @@ export const workbenchApplications: BuiltinApplication[] = [
           "it": "Nuova chat",
           "ar": "محادثة جديدة"
         },
+        "descriptions": {
+          "en": "Describe symptoms, or paste a Turn Key…",
+          "zh-CN": "描述现象，或贴上 Turn Key…",
+          "zh-TW": "描述現象，或貼上 Turn Key…",
+          "ja": "事象を入力、または Turn Key を貼り付け…",
+          "de": "Symptome beschreiben oder Turn Key einfügen…",
+          "fr": "Décrivez les symptômes ou collez une clé Turn…",
+          "it": "Descrivi i sintomi o incolla una Turn Key…",
+          "ar": "صف الأعراض أو الصق مفتاح Turn…"
+        },
         "kind": "frame-conversation",
+        "defaultAgent": { "kind": "preset", "agentKind": "ops-diagnosis" },
         "path": opsDiagnosisPath,
       }, {
         "id": "ops-turn-evidence",
@@ -363,7 +377,7 @@ export const workbenchApplications: BuiltinApplication[] = [
       }, {
         "id": "ops-test-run",
         "pageKey": "ops-test-run",
-        "kind": "native",
+        "panelId": "builtin-product-ops-test-run",
         "path": "/ops/test",
         "groupKey": "autotest",
         "icon": "flask-conical",
@@ -505,7 +519,6 @@ export const workbenchApplications: BuiltinApplication[] = [
         "id": "user-feedback",
         "pageKey": "user-feedback",
         "panelId": "builtin-product-feedback",
-        "defaultAgent": { "kind": "preset", "agentKind": "knowledge-governance" },
         "path": "/ops/feedback",
         "icon": "thumbs-up",
         "names": {

@@ -490,3 +490,122 @@ describe("executing a targetless customer action", () => {
     )).toEqual({ values: "bad" });
   });
 });
+
+describe("customer actions with TYPE_FILE parameters", () => {
+  const maxFileBytes = 10 * 1024 * 1024;
+  const uploadStored = {
+    id: "parse-invoice",
+    name: "Parse invoice",
+    status: "PUBLISHED",
+    codeHash: "hash-file",
+    maxFileBytes,
+    target: { className: "Order", keyParameter: "order_id" },
+    function: {
+      name: "parse_invoice",
+      parameters: [
+        { name: "order_id", type: "TYPE_STRING", description: "Order ID" },
+        { name: "primary_doc", type: "TYPE_FILE", description: "Primary PDF" },
+        { name: "attachment", type: "TYPE_FILE", description: "Optional attachment" },
+        { name: "note", type: "TYPE_STRING", description: "Note" },
+      ],
+    },
+  };
+
+  it("declares JSON Pointer uploads[] from the owner's maxFileBytes and refuses missing maxFileBytes", () => {
+    const declaration = objectActionDeclaration(uploadStored);
+    expect(declaration.uploads).toEqual([
+      { input: "/values/primary_doc", maxBytes: maxFileBytes },
+      { input: "/values/attachment", maxBytes: maxFileBytes },
+    ]);
+    const withoutLimit = { ...uploadStored, maxFileBytes: undefined };
+    expect(() => objectActionDeclaration(withoutLimit)).toThrow(/maxFileBytes/);
+  });
+
+  it("sends file metadata only to /action/form and binary parts with fileMap to /action/execute", async () => {
+    const resolvedFile: ResolvedTargetedObjectAction = {
+      actionId: "parse-invoice",
+      codeHash: "hash-file",
+      name: "Parse invoice",
+      keyParameter: "order_id",
+      object: order,
+      affects: ["Order"],
+      declaration: objectActionDeclaration(uploadStored),
+    };
+    const op = objectActionOperation(resolvedFile);
+    expect(op.uploads).toEqual([
+      { input: "/values/primary_doc", maxBytes: maxFileBytes },
+      { input: "/values/attachment", maxBytes: maxFileBytes },
+    ]);
+    const uploadId = "00000000-0000-4000-8000-000000000099";
+    expect(op.inputSchema.safeParse({
+      values: { primary_doc: { kind: "upload", uploadId }, attachment: null, note: "check" },
+    }).success).toBe(true);
+    expect(op.inputSchema.safeParse({
+      values: { primary_doc: "not-a-file-input" },
+    }).success).toBe(false);
+
+    const pdfBytes = Buffer.from("%PDF-1.4\nbinary");
+    const { host, sent } = hostWith({
+      "/api/data-query/action/form": ok({
+        fields: [
+          field("order_id", "Order ID", false),
+          field("primary_doc", "Primary PDF", true),
+          field("attachment", "Optional attachment", true),
+          field("note", "Note", false),
+        ],
+        values: {
+          order_id: "00123",
+          primary_doc: JSON.stringify({ name: "invoice.pdf", size: pdfBytes.length, mime: "application/pdf" }),
+          attachment: "",
+          note: "check",
+        },
+        errors: [],
+        parameters: {
+          order_id: "00123",
+          primary_doc: { name: "invoice.pdf", size: pdfBytes.length, mime: "application/pdf" },
+          attachment: null,
+          note: "check",
+        },
+      }),
+      "/api/data-query/action/execute": ok({
+        result: "{\"invoiceNo\":\"INV-42\"}",
+        error: null,
+        spendTime: 18,
+        affects: ["Order"],
+        partialQuery: null,
+      }),
+    });
+
+    const outcome = await op.execute(host, { kind: "object", ...order }, {
+      values: {
+        primary_doc: { name: "invoice.pdf", size: pdfBytes.length, mime: "application/pdf", bytes: pdfBytes },
+        attachment: null,
+        note: "check",
+      },
+    }, "intent-file");
+
+    expect(outcome).toEqual({
+      kind: "success",
+      data: { result: "{\"invoiceNo\":\"INV-42\"}", affects: ["Order"] },
+      affected: { objects: [order], objectTypes: ["Order"] },
+    });
+    expect(JSON.parse(String(sent[0]?.init.body))).toEqual({
+      id: "parse-invoice",
+      parameters: { order_id: "00123" },
+      readOnlyParameters: ["order_id"],
+      values: {
+        primary_doc: JSON.stringify({ name: "invoice.pdf", size: pdfBytes.length, mime: "application/pdf" }),
+        attachment: "",
+        note: "check",
+      },
+    });
+    const body = sent[1]?.init.body as FormData;
+    expect(body.get("id")).toBe("parse-invoice");
+    expect(JSON.parse(String(body.get("fileMap")))).toEqual({ primary_doc: 0 });
+    const files = body.getAll("file");
+    expect(files).toHaveLength(1);
+    const uploaded = files[0] as File;
+    expect(uploaded.name).toBe("invoice.pdf");
+    expect(Buffer.from(await uploaded.arrayBuffer())).toEqual(pdfBytes);
+  });
+});

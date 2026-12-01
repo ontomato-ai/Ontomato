@@ -228,15 +228,19 @@
   /* Right pane: path finder on top, element inspector below. */
   .og-path {
     flex: none;
-    padding: var(--spacing-md);
-    border-bottom: 1px solid var(--sdk-border-color-light, var(--ui-divider));
+    padding-bottom: var(--spacing-md);
+    border-bottom: 1px solid var(--sdk-border-color, var(--ui-border));
   }
   .og-path-head {
     display: flex;
+    height: var(--panel-header-height, 44px);
+    min-height: var(--panel-header-height, 44px);
     align-items: center;
     justify-content: space-between;
-    margin-bottom: var(--spacing-sm);
+    padding: 0 var(--spacing-md);
+    border-bottom: 1px solid var(--sdk-border-color, var(--ui-border));
     color: var(--sdk-color-primary, var(--brand-link));
+    box-sizing: border-box;
   }
   .og-path-head strong {
     color: var(--sdk-text-color-primary);
@@ -247,7 +251,8 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
     align-items: center;
-    gap: 6px;
+    gap: var(--manager-control-gap, 8px);
+    padding: var(--spacing-md) var(--spacing-md) 0;
   }
   .og-path-controls > .sdk-panel-member {
     min-width: 0;
@@ -256,7 +261,7 @@
     color: var(--sdk-text-color-placeholder);
   }
   .og-path-action {
-    margin-top: var(--spacing-sm);
+    margin: var(--spacing-sm) var(--spacing-md) 0;
   }
   .og-path-btn {
     width: 100%;
@@ -285,8 +290,8 @@
     gap: 2px;
   }
   .og-detail-header .sdk-object-header-title {
-    font-size: var(--text-base);
-    line-height: 1.3;
+    font-size: var(--text-sm);
+    line-height: 20px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;

@@ -111,17 +111,15 @@ describe("the Manager installed in the page", () => {
     expect(requests[0].headers).not.toHaveProperty("x-api-key");
   });
 
-  it("401/402 go to the page without navigating or clearing any storage", async () => {
+  it("401 goes to the page without navigating or clearing any storage", async () => {
     localStorage.setItem("data_agent_token", "host-token");
     window.location.hash = "#/objects/Order";
     const page = mountPage();
 
     status = 401;
     await expect(page.run("assets")).rejects.toThrow();
-    status = 402;
-    await expect(page.run("visualModeling")).rejects.toThrow();
 
-    expect(page.failures).toEqual([401, 402]);
+    expect(page.failures).toEqual([401]);
     expect(window.location.hash).toBe("#/objects/Order");
     expect(localStorage.getItem("data_agent_token")).toBe("host-token");
   });

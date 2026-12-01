@@ -5,14 +5,18 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 import com.alibaba.fastjson2.JSON;
+import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
 import io.ontomato.dataengine.bean.function.Function;
+import io.ontomato.dataengine.bean.function.FunctionFile;
 import io.ontomato.dataengine.bean.function.ReturnDef;
 import io.ontomato.dataengine.bean.metricView.MetricView;
 import io.ontomato.dataengine.bean.metricView.MetricViewBinding;
+import io.ontomato.dataengine.controller.OntologyQueryErrors;
 import io.ontomato.dataengine.core.bean.User;
 import io.ontomato.dataengine.dao.FunctionDao;
 import io.ontomato.dataengine.dao.MetricViewDao;
+import io.ontomato.dataengine.dao.MetricViewStatusWriter;
 import io.ontomato.dataengine.service.impl.MetricViewServiceImpl;
 import io.ontomato.dataengine.service.authorization.AuthorizationService.Decision;
 import io.ontomato.dataengine.service.authorization.AuthorizationTypes.Verb;
@@ -22,6 +26,9 @@ import io.ontomato.dataengine.service.authorization.DefinitionFirstPublication.A
 import io.ontomato.dataengine.service.authorization.DefinitionFirstPublication.Selection;
 import static io.ontomato.dataengine.service.authorization.CapabilityDefinitions.access;
 import io.ontomato.dataengine.service.sys.bean.permission.UserDataPermission;
+import io.ontomato.dataengine.util.SystemUtils;
+import io.ontomato.dataengine.util.ZipBundleUtil;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -31,6 +38,7 @@ import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.SimpleTransactionStatus;
@@ -44,6 +52,7 @@ class MetricViewSetStatusTest {
 
   private final MetricViewServiceImpl service = new MetricViewServiceImpl();
   private final MetricViewDao metricViewDao = mock(MetricViewDao.class);
+  private final MetricViewStatusWriter statusWriter = mock(MetricViewStatusWriter.class);
   private final FunctionDao functionDao = mock(FunctionDao.class);
   private final AdminService adminService = mock(AdminService.class);
   private final LangService langService = mock(LangService.class);
@@ -60,6 +69,7 @@ class MetricViewSetStatusTest {
     ReflectionTestUtils.setField(service, "firstPublication", publication);
     ReflectionTestUtils.setField(service, "transactionManager", transactions);
     ReflectionTestUtils.setField(service, "metricViewDao", metricViewDao);
+    ReflectionTestUtils.setField(service, "metricViewStatusWriter", statusWriter);
     ReflectionTestUtils.setField(service, "functionDao", functionDao);
     ReflectionTestUtils.setField(service, "adminService", adminService);
     ReflectionTestUtils.setField(service, "langService", langService);
@@ -98,7 +108,8 @@ class MetricViewSetStatusTest {
     assertEquals("Revenue", saved.getName());
     assertEquals(1, saved.getBindings().size());
     ArgumentCaptor<MetricView> captured = ArgumentCaptor.forClass(MetricView.class);
-    verify(metricViewDao).save(captured.capture());
+    verify(statusWriter).save(captured.capture());
+    verify(metricViewDao, never()).save(any());
     assertEquals(MetricView.STATUS_PUBLISHED, captured.getValue().getStatus());
     assertEquals("Revenue", captured.getValue().getName());
   }
@@ -148,7 +159,7 @@ class MetricViewSetStatusTest {
         service.setStatus("domain-a", List.of("m1", "m1"), MetricView.STATUS_UNUSED, "en");
 
     assertEquals(1, results.size());
-    verify(metricViewDao, times(1)).save(any());
+    verify(statusWriter, times(1)).save(any());
   }
 
   @Test
@@ -185,15 +196,15 @@ class MetricViewSetStatusTest {
     put(definition);
     doCallRealMethod().when(publication).requireSelection(any());
     when(publication.requiresSelection()).thenReturn(true);
-    when(metricViewDao.save(any())).thenAnswer(call -> {
+    doAnswer(call -> {
       MetricView stored = call.getArgument(0);
       put(stored);
-      return stored;
-    });
+      return null;
+    }).when(statusWriter).save(any());
 
     var refused = service.setStatus("domain-a", List.of("m1"), MetricView.STATUS_PUBLISHED, "en").getFirst();
     assertEquals("FIRST_PUBLICATION_AUDIENCE_REQUIRED", refused.refusal().code());
-    verify(metricViewDao, never()).save(any());
+    verify(statusWriter, never()).save(any());
     var selected = new Selection(Audience.policy, "policy-one");
     var first = service.setStatus("domain-a", List.of("m1"), MetricView.STATUS_PUBLISHED, "en", selected).getFirst();
     assertEquals(MetricView.STATUS_PUBLISHED, first.data().getStatus());
@@ -203,6 +214,26 @@ class MetricViewSetStatusTest {
     assertEquals(MetricView.STATUS_PUBLISHED, restored.data().getStatus());
     verify(publication).grantUse(any(), eq(access(definition, Verb.USE).target()), eq(selected));
     verify(publication, times(1)).grantUse(any(), any(), any());
+  }
+
+  @Test
+  void offlineWithdrawalUsesTheOwnersStatusWriteWithoutChangingVectorOrReference() {
+    JdbcTemplate jdbc = mock(JdbcTemplate.class);
+    var writer = new MetricViewStatusWriter(jdbc);
+    when(jdbc.queryForObject(startsWith("SELECT status"), eq(String.class), eq("m1"), eq("domain-a"), eq("f-m1")))
+        .thenReturn(MetricView.STATUS_PUBLISHED);
+    when(jdbc.queryForObject(startsWith("UPDATE metric_view"), eq(Boolean.class),
+        eq(MetricView.STATUS_UNUSED), anyLong(), isNull(), eq(MetricView.STATUS_PUBLISHED),
+        eq(false), eq("m1"), eq("domain-a"))).thenReturn(true);
+
+    assertEquals(MetricView.STATUS_UNUSED, writer.withdrawPlaceholderMetric("domain-a", "m1", "f-m1"));
+    var statement = ArgumentCaptor.forClass(String.class);
+    verify(jdbc).queryForObject(statement.capture(), eq(Boolean.class),
+        eq(MetricView.STATUS_UNUSED), anyLong(), isNull(), eq(MetricView.STATUS_PUBLISHED),
+        eq(false), eq("m1"), eq("domain-a"));
+    assertFalse(statement.getValue().contains("brief_vector"));
+    assertFalse(statement.getValue().contains("function_id"));
+    assertTrue(statement.getValue().contains("previously_published OR"));
   }
 
   @Test
@@ -240,6 +271,88 @@ class MetricViewSetStatusTest {
     assertEquals("METRIC_VIEW_NOT_FOUND", refusal.code());
   }
 
+  @Test
+  void editingPublishedMetricCannotRemoveItsExplanation() {
+    MetricView stored = metric("published", MetricView.ORIGIN_USER);
+    stored.setStatus(MetricView.STATUS_PUBLISHED);
+    put(stored);
+    MetricView draft = copy(stored);
+    draft.setStatus(MetricView.STATUS_PENDING_REVIEW);
+    draft.getFunction().setFiles(pythonFiles());
+
+    var refusal = assertThrows(OwnerRefusal.class, () -> service.save(draft, "en"));
+    assertEquals("FUNCTION_EXPLANATION_REQUIRED", refusal.code());
+    verify(functionDao, never()).save(any(), anyString());
+  }
+
+  @Test
+  void draftCannotInvalidateAFunctionSharedWithAPublishedMetric() {
+    MetricView draft = metric("draft", MetricView.ORIGIN_USER);
+    put(draft);
+    MetricView published = metric("published", MetricView.ORIGIN_USER);
+    published.setStatus(MetricView.STATUS_PUBLISHED);
+    published.setFunction(copyFunction(draft.getFunction()));
+    String functionId = draft.getFunction().getId();
+    when(metricViewDao.queryList(null, functionId, null, "domain-a"))
+        .thenReturn(java.util.Collections.singletonList(new Object[]{published, functionId}));
+    when(functionDao.queryByIds(Set.of(functionId))).thenReturn(Map.of(functionId, published.getFunction()));
+    MetricView edited = copy(draft);
+    edited.getFunction().setFiles(pythonFiles());
+
+    var refusal = assertThrows(OwnerRefusal.class, () -> service.save(edited, "en"));
+    assertEquals("FUNCTION_EXPLANATION_REQUIRED", refusal.code());
+    var order = inOrder(functionDao, metricViewDao);
+    order.verify(functionDao).lock(functionId);
+    order.verify(functionDao).queryById(functionId);
+    order.verify(metricViewDao).queryList(null, functionId, null, "domain-a");
+    verify(functionDao, never()).save(any(), anyString());
+    verify(metricViewDao, never()).save(any());
+  }
+
+  @Test
+  void nonAdminMetricImportCannotSupplyAnExplanationOrPublishUnreviewedPython() throws Exception {
+    var draft = metric("imported-draft", MetricView.ORIGIN_USER);
+    var published = metric("imported-published", MetricView.ORIGIN_USER);
+    published.setStatus(MetricView.STATUS_PUBLISHED);
+    for (var metric : List.of(draft, published)) {
+      metric.getFunction().setFiles(pythonFiles());
+      metric.getFunction().setCodeHash(FunctionPackage.hash(pythonFiles()));
+      metric.getFunction().setCodeSegments(JSONArray.of(JSONObject.of("id", "forged", "file",
+          "main.py", "kind", "COMPUTE", "title", "Fake explanation", "codeRange", JSONObject.of("start", 1, "end", 2))));
+    }
+    var bundle = ZipBundleUtil.zip("metrics.json", JSONArray.of(draft, published).toJSONString()
+        .getBytes(StandardCharsets.UTF_8));
+    try (var system = mockStatic(SystemUtils.class)) {
+      system.when(SystemUtils::getCurUser).thenReturn(new QueryAccessService.GrantUser("reviewer", "domain-a"));
+      var result = service.importMetricViews(bundle, "en");
+      assertEquals(1, result.getIntValue("successCount"));
+      assertEquals(1, result.getIntValue("failureCount"));
+      assertEquals("imported-published", result.getJSONArray("failures").getJSONObject(0).getString("id"));
+    }
+    var saved = ArgumentCaptor.forClass(Function.class);
+    verify(functionDao).save(saved.capture(), eq("en"));
+    assertFalse(FunctionDefinitionWriter.hasAnyExplanation(saved.getValue()));
+  }
+
+  @Test
+  void unexplainedPureDslCannotExecuteAndKeepsItsRefusalCodeAtHttpBoundary() {
+    var stored = metric("published", MetricView.ORIGIN_USER);
+    stored.setStatus(MetricView.STATUS_PUBLISHED);
+    FunctionDefinitionWriter.clearExplanation(stored.getFunction());
+    put(stored);
+    var user = new QueryAccessService.GrantUser("reviewer", "domain-a");
+    var refusal = assertThrows(OwnerRefusal.class,
+        () -> service.execute("published", null, new JSONObject(), null, "en", user, new UserDataPermission(), 1));
+    assertEquals("FUNCTION_EXPLANATION_REQUIRED", refusal.code());
+    var response = new OntologyQueryErrors().failure(refusal);
+    assertEquals(422, response.getStatusCode().value());
+    assertEquals(refusal.code(), JSONObject.from(response.getBody()).getJSONObject("error").getString("code"));
+  }
+
+  private static List<FunctionFile> pythonFiles() {
+    return List.of(new FunctionFile("main.py", "# ontomato-python:2\nprint('{\"answer\":[]}')"));
+  }
+
   private void put(MetricView metric) {
     metrics.put(metric.getId(), metric);
   }
@@ -251,8 +364,19 @@ class MetricViewSetStatusTest {
     function.setOrigin(Function.ORIGIN_USER);
     function.setOperation(Function.OPERATION_READ);
     function.setDomainId("domain-a");
-    function.setQueryPackage(QueryPackage.fromDsl(DSL));
+    var files = FunctionPackage.fromDsl(DSL);
+    function.setFiles(files);
+    var det = FunctionPackage.buildPureDslExplanation(
+        files,
+        JSONObject.of("code", "Code"),
+        List.of(Map.of("className", "/Employee", "attrs", List.of(Map.of("name", "salary")))),
+        "en");
+    function.setCodeSegments(det.codeSegments());
+    function.setBusinessMeaning(det.businessMeaning());
+    function.setCodeHash(det.codeHash());
+    function.setExplanationVersion(det.explanationVersion());
     ReturnDef returnDef = new ReturnDef();
+    returnDef.setSourceAnalysis(det.sourceAnalysis());
     returnDef.setColumnLabels(JSONObject.of("code", "Code"));
     function.setReturnDef(returnDef);
     MetricView metric = new MetricView();

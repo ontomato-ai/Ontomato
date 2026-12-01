@@ -29,7 +29,7 @@ export function installPageGuard(router: Router, navigation: PlatformNavigation,
       ?? (to.name === platformRoutes.unknown.name ? navigation.pages.find((listed) => listed.path === to.path) : undefined);
     if (!page) return true;
     const decision = await access.verifyEntry(page.path);
-    if (decision !== "allowed" && !(decision === "license-required" && page.licenseRecovery)) {
+    if (decision !== "allowed") {
       await access.load();
       const fallback = fallbackPage(navigation, access, page.group);
       return fallback ? fallback.path : { name: platformRoutes.ontology.name };

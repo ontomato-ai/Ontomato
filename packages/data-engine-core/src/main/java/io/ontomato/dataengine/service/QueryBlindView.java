@@ -10,27 +10,22 @@ public final class QueryBlindView {
 
   public static JSONObject of(ABCHarnessProgram program) {
     var input = QuerySourceSnapshot.input(program);
-    var bundle = input.getJSONObject("package");
-    var manifest = bundle.getJSONObject("manifest");
-    // Computation declarations and display labels are explanations, not executed source.
-    manifest.remove("computation");
-    for (String key : new String[]{"problem", "title", "description", "logic", "summary", "columnLabels"})
-      manifest.remove(key);
-    var definitions = manifest.getJSONArray("parameterDefs");
-    if (definitions != null) for (Object item : definitions) {
-      var definition = (JSONObject) item;
-      definition.remove("description");
-      definition.remove("sample");
-    }
-    var queryPaths = new HashSet<Object>(manifest.getJSONObject("queries").values());
-    for (Object item : bundle.getJSONArray("files")) {
-      var file = (JSONObject) item;
-      String source = file.getString("content");
-      if (queryPaths.contains(file.getString("path"))) {
-        var dsl = JSON.parseObject(source);
-        dsl.remove("problem");
-        file.put("content", JSON.toJSONString(dsl, JSONWriter.Feature.WriteMapNullValue));
-      } else file.put("content", python(source));
+    var files = input.getJSONArray("files");
+    if (files != null) {
+      for (int i = 0; i < files.size(); i++) {
+        var file = files.getJSONObject(i);
+        String path = file.getString("path");
+        String source = file.getString("content");
+        if (path != null && path.endsWith(".json")) {
+          var dsl = JSON.parseObject(source);
+          if (dsl != null) {
+            dsl.remove("problem");
+            file.put("content", JSON.toJSONString(dsl, JSONWriter.Feature.WriteMapNullValue));
+          }
+        } else if (path != null && path.endsWith(".py")) {
+          file.put("content", python(source));
+        }
+      }
     }
     return input;
   }

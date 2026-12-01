@@ -134,6 +134,7 @@ function triggerRow(
     version: number;
     revision: number;
     executorId: string;
+    executorName?: string;
     reviewedBy?: string;
     coauthorIds?: string;
     lastRun?: string;
@@ -149,6 +150,7 @@ function triggerRow(
     label: title,
     fieldLabels: {
       executorId: "Executor",
+      executorName: "Executor",
       reviewedBy: "Reviewed by",
       coauthorIds: "Coauthors",
     },
@@ -162,6 +164,7 @@ function triggerRow(
       version: opts.version,
       revision: opts.revision,
       executorId: opts.executorId,
+      executorName: opts.executorName ?? opts.executorId,
       reviewedBy: opts.reviewedBy ?? "",
       coauthorIds: opts.coauthorIds ?? "",
       settings: `${opts.targetKind}: ${opts.targetName}`,

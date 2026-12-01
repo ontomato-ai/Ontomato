@@ -199,6 +199,7 @@
                                 <include>**/RuntimePythonClientTest.java</include>
                                 <include>**/AgentWritePostgresContractTest.java</include>
                                 <include>**/ActionTrialPostgresIntegrationTest.java</include>
+                                <include>**/ActionTargetScopeMigrationPostgresTest.java</include>
                                 <include>**/InternalDomainControllerTest.java</include>
                                 <include>**/PostgreWriteWhereTest.java</include>
                                 <include>**/MysqlWriteWhereTest.java</include>
@@ -244,6 +245,7 @@
                                 <include>**/KnowledgeDomainPostgresBoundaryTest.java</include>
                                 <include>**/BussinessKnowledgeFormBoundaryTest.java</include>
                                 <include>**/AbsJdbcBaseDaoIdTest.java</include>
+                                <include>**/ProductSourceFunctionsPostgresTest.java</include>
                                 <include>**/OssStartupAssemblyTest.java</include>
                             </includes>
                         </configuration>

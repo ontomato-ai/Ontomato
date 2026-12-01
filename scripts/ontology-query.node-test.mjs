@@ -11,7 +11,7 @@ import { promisify } from "node:util";
 const run = promisify(execFile);
 const source = new URL("../agent-skills/ontology-query/scripts/ontomato.mjs", import.meta.url).pathname;
 
-async function withQueryPackage(handler, body) {
+async function withQueryClient(handler, body) {
   const requests = [];
   const server = createServer(async (req, res) => {
     let text = "";
@@ -21,7 +21,7 @@ async function withQueryPackage(handler, body) {
     await handler(request, res);
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const directory = await mkdtemp(path.join(os.tmpdir(), "ontology-query-package-"));
+  const directory = await mkdtemp(path.join(os.tmpdir(), "ontology-query-client-"));
   const workspace = await mkdtemp(path.join(os.tmpdir(), "ontology-query-workspace-"));
   const scriptDirectory = path.join(directory, "ontology-query", "scripts");
   await mkdir(scriptDirectory, { recursive: true });
@@ -43,7 +43,7 @@ function reply(res, status, value) {
 }
 
 test("recall-metrics posts the question through the ontology query endpoint", async () => {
-  await withQueryPackage((request, res) => {
+  await withQueryClient((request, res) => {
     if (request.url === "/ontology/query/metrics/recall") reply(res, 200, { items: [{ id: "metric" }] });
     else reply(res, 404, { error: "Unexpected request " + request.url });
   }, async ({ requests, base, workspace, script }) => {
@@ -60,7 +60,7 @@ test("recall-metrics posts the question through the ontology query endpoint", as
 test("run-metric opens one retrieval run, delivers one table and writes the returned bytes", async () => {
   const retrieval = randomUUID();
   const bytes = '{"schema":"workbench.dataset.v2","title":"Sales total","rows":[{"value":9007199254740993}]}';
-  await withQueryPackage((request, res) => {
+  await withQueryClient((request, res) => {
     const url = request.url;
     if (url === "/ontology/retrievals/skill-runs") reply(res, 201, { id: retrieval, sessionId: retrieval, runId: retrieval });
     else if (url.endsWith("/submit-metric")) reply(res, 202, { id: request.headers["idempotency-key"] });
@@ -99,7 +99,7 @@ test("run-metric opens one retrieval run, delivers one table and writes the retu
 });
 
 test("read-only query commands run from the self-contained output", async () => {
-  await withQueryPackage((request, res) => {
+  await withQueryClient((request, res) => {
     if (request.url === "/ontology/query/execute-dsl") reply(res, 200, { rows: [{ total: 2 }] });
     else if (request.url === "/ontology/query/schema") reply(res, 200, {
       classes: [{ className: "item", classDesc: "", attrs: [

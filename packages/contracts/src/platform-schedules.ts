@@ -306,6 +306,8 @@ export const platformTaskSchema = triggerDefinition({
   version: revision,
   reviewedBy: nonempty.nullable(),
   executorId: nonempty,
+  /** Display label supplied by owner panel reads; plain task endpoints may omit it. */
+  executorName: nonempty.optional(),
   coauthorIds: z.array(nonempty),
   lastFiredAt: runtimeTimestampSchema.nullable(),
   creatorId: nonempty,

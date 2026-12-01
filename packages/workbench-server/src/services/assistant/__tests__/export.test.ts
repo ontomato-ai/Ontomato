@@ -10,6 +10,7 @@ const files: Record<string, string> = {
   "current-run:outputs/trend.png": "image as edited later",
 };
 const resolved: Array<{ runId: string; path: string }> = [];
+const source = vi.hoisted(() => vi.fn());
 vi.mock("../service", () => ({
   assistantService: {
     resolve: async (_sessionId: string, runId: string, path: string) => {
@@ -17,6 +18,7 @@ vi.mock("../service", () => ({
       return { artifact: { id: `${runId}:${path}`, path } };
     },
     content: async (_sessionId: string, id: string) => Buffer.from(files[id]),
+    datasetSource: source,
   },
 }));
 vi.mock("../../analysis-agent/delivery/chart-renderer", () => ({
@@ -33,11 +35,28 @@ const chartFile = (source: Array<Record<string, unknown>>) => JSON.stringify({
 beforeEach(() => {
   resolved.length = 0;
   vi.clearAllMocks();
+  source.mockReset().mockResolvedValue({ retrievalId: "verified-source" });
   vi.mocked(renderChartHtmlToDataUrl).mockResolvedValue("data:image/png;base64,legacy");
   vi.mocked(renderChartOptionToDataUrl).mockResolvedValue("data:image/svg+xml;base64,chart");
 });
 
 describe("assistant report export references", () => {
+  it("exports verified historical cells without replaying an obsolete recipe and retains truncation", async () => {
+    files["historical-run:outputs/old.dataset.json"] = JSON.stringify({
+      title: "Snapshot", columns: [{ key: "count", label: "Count", type: "number" }], rows: [{ count: 42 }],
+      truncation: { truncated: true, rowLimit: 1, truncationHint: "Only the first row" },
+      recipe: { kind: "package", package: { historical: true } },
+    });
+    const markdown = await exportMarkdown("session", "historical-run", "[Data](outputs/old.dataset.json)", owner);
+    expect(markdown).toContain('"count":42');
+    expect(markdown).toContain("Only the first row");
+    expect(markdown).not.toContain("recipe");
+    expect(source).toHaveBeenCalledWith("session", "historical-run:outputs/old.dataset.json", owner);
+    source.mockRejectedValueOnce(new Error("source denied"));
+    await expect(exportMarkdown("session", "historical-run", "[Data](outputs/old.dataset.json)", owner))
+      .rejects.toThrow("source denied");
+  });
+
   it("renders every reference from the run the caller reported, not the session's latest run", async () => {
     const markdown = await exportMarkdown(
       "session",

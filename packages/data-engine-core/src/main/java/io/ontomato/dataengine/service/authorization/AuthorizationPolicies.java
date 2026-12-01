@@ -20,7 +20,9 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import org.springframework.http.HttpStatus;
@@ -73,7 +75,7 @@ public class AuthorizationPolicies implements DefinitionFirstPublication {
         requireManagement(ctx, CHANGE);
         if (!ctx.identity().domainId().equals(grant.target().domainId()))
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "The policy and object must be in your domain.");
-        requireGrant(grant.target().kind(), grant.target().id(), grant.verb(), grant.scope(), false);
+        requireObjectGrantShape(grant);
         requireActionScope(grant);
         store.grantObject(grant);
     }
@@ -361,12 +363,30 @@ public class AuthorizationPolicies implements DefinitionFirstPublication {
     @Transactional
     public void replaceManagementOperations(SubjectContext ctx, String policyId, Set<String> operationIds) {
         requireManagement(ctx, CHANGE);
-        var domainId = ctx.identity().domainId();
+        operationIds.forEach(operations::require);
+        applyManagementOperations(ctx.identity().domainId(), policyId, operationIds);
+    }
+
+    /** Restores the complete operation set for a saved management policy in the caller's transaction. */
+    public void restoreManagementOperations(String domainId, String policyId, List<String> operationIds) {
+        store.requireManagementPolicy(domainId, policyId);
         var desired = new LinkedHashSet<String>();
-        for (var operationId : operationIds) {
+        for (String operationId : operationIds) {
             operations.require(operationId);
-            desired.add(operationId);
+            if (!desired.add(operationId))
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "Duplicate operation_id " + operationId + " for policy_id " + policyId);
         }
+        applyManagementOperations(domainId, policyId, desired);
+    }
+
+    public void validateRestoredManagementOperation(String operationId, Integer policyType) {
+        if (!Objects.equals(policyType, PolicyTypes.MANAGEMENT))
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Management operations require a management policy.");
+        operations.require(operationId);
+    }
+
+    private void applyManagementOperations(String domainId, String policyId, Set<String> desired) {
         var current = store.managementOperations(domainId, Set.of(policyId));
         for (var operationId : current) {
             if (!desired.contains(operationId)) store.revokeManagement(domainId, policyId, operationId);
@@ -389,13 +409,49 @@ public class AuthorizationPolicies implements DefinitionFirstPublication {
         for (var grant : desiredGrants) {
             if (!domainId.equals(grant.target().domainId()) || !policyId.equals(grant.policyId()))
                 throw new ResponseStatusException(HttpStatus.FORBIDDEN, "The policy and object must be in your domain.");
-            requireGrant(grant.target().kind(), grant.target().id(), grant.verb(), grant.scope(), false);
+            requireObjectGrantShape(grant);
             requireActionScope(grant);
             desired.add(grant);
         }
+        applyObjectGrants(domainId, policyId, desired, store::revokeObject);
+    }
+
+    /** Validate the package policy and grant shape before looking up the target. */
+    public void validateRestoredObjectGrant(ObjectGrant grant, Integer policyType) {
+        requireObjectGrantShape(grant);
+        if (!Objects.equals(policyType, PolicyTypes.OBJECT))
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Policy " + grant.policyId()
+                    + " requires policy type " + PolicyTypes.OBJECT);
+    }
+
+    public void validateRestoredObjectPolicy(ObjectGrant grant) {
+        store.validateObjectPolicyGrant(grant);
+    }
+
+    public void validateRestoredObjectTarget(ObjectGrant grant) {
+        requireActionScope(grant);
+    }
+
+    /**
+     * Restores a policy's complete accepted grant set in the caller's transaction.
+     * The caller validates each input with validateRestoredObjectGrant and validates each accepted target before applying it.
+     */
+    public void restoreObjectGrants(String domainId, String policyId, List<ObjectGrant> grants) {
+        store.requireObjectPolicy(domainId, policyId);
+        var desired = new LinkedHashSet<ObjectGrant>();
+        for (ObjectGrant grant : grants) {
+            if (!domainId.equals(grant.target().domainId()) || !policyId.equals(grant.policyId()))
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid domain_id or policy_id in " + grant);
+            if (!desired.add(grant))
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Duplicate object grant: " + grant);
+        }
+        applyObjectGrants(domainId, policyId, desired, store::removeObjectGrantForRestore);
+    }
+
+    private void applyObjectGrants(String domainId, String policyId, Set<ObjectGrant> desired, Consumer<ObjectGrant> remove) {
         var current = new LinkedHashSet<>(store.policyObjectGrants(domainId, policyId));
         for (var existing : current) {
-            if (!desired.contains(existing)) store.revokeObject(existing);
+            if (!desired.contains(existing)) remove.accept(existing);
         }
         for (var grant : desired) {
             if (!current.contains(grant)) store.grantObject(grant);
@@ -559,6 +615,10 @@ public class AuthorizationPolicies implements DefinitionFirstPublication {
         if (!decision.allowed()) throw new ResponseStatusException(HttpStatus.FORBIDDEN, decision.reason());
     }
 
+    private static void requireObjectGrantShape(ObjectGrant grant) {
+        requireGrant(grant.target().kind(), grant.target().id(), grant.verb(), grant.scope(), false);
+    }
+
     private void requireActionScope(ObjectGrant grant) {
         if (grant.verb() != Verb.EXECUTE) return;
         var target = grant.target();
@@ -568,12 +628,6 @@ public class AuthorizationPolicies implements DefinitionFirstPublication {
         Action action = (Action) row[0];
         requirePublishedActionScope(action.getStatus(), action.getTarget(),
                 () -> admin.getJSONRule(target.domainId()), grant.scope());
-    }
-
-    public void validateSnapshotGrant(Kind kind, String key, Verb verb, GrantScope scope,
-            String actionStatus, ActionTarget target, Map<String, Object> rule) {
-        requireGrant(kind, key, verb, scope, false);
-        if (verb == Verb.EXECUTE) requirePublishedActionScope(actionStatus, target, () -> rule, scope);
     }
 
     private static void requirePublishedActionScope(String status, ActionTarget target,
@@ -599,6 +653,7 @@ public class AuthorizationPolicies implements DefinitionFirstPublication {
         if (kind == null || verb == null || !validVerb(kind, verb)
                 || id == null || (verb == Verb.CREATE ? !id.isEmpty() : id.isBlank())
                 || (verb == Verb.EXECUTE ? scope == null && !candidate : scope != null))
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid object permission");
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Invalid target_kind, target_key, verb or scope: " + kind + "/" + id + "/" + verb + "/" + scope);
     }
 }

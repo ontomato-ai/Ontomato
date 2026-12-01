@@ -57,6 +57,14 @@ public class ActionTrialService {
   public JSONObject trialSavedAction(String actionId, JSONObject sampleInput, JSONObject parameterValues,
       String lang, User user, UserDataPermission permission, int timeoutMinutes, String callerToken)
       throws Exception {
+    return trialSavedAction(actionId, sampleInput, parameterValues, lang, user, permission,
+        timeoutMinutes, callerToken, List.of());
+  }
+
+  public JSONObject trialSavedAction(String actionId, JSONObject sampleInput, JSONObject parameterValues,
+      String lang, User user, UserDataPermission permission, int timeoutMinutes, String callerToken,
+      List<ActionExecutionFiles.UploadedFile> uploadedFiles)
+      throws Exception {
     if (actionId == null || actionId.isBlank()) throw invalid("id: expected a nonempty action id");
     String domain = user.getDomainId();
     Action action = actions.queryById(actionId);
@@ -94,6 +102,7 @@ public class ActionTrialService {
     }
 
     JSONObject params = parameterValues == null ? new JSONObject() : new JSONObject(parameterValues);
+    ActionExecutionFiles.verifyNoForgedFileParams(function, params, uploadedFiles, "ACTION_TRIAL_INVALID");
     ActionTarget target = action.getTarget();
     // A missing target key is reported as a failed trial. The other parameters still undergo binding.
     if (target != null) params.putIfAbsent(target.keyParameter(), null);
@@ -103,7 +112,7 @@ public class ActionTrialService {
     } catch (IllegalArgumentException error) {
       throw invalid(error.getMessage());
     }
-    String digest = trials.digest(domain, function.getCode(), target, function.getParameters());
+    String digest = trials.digest(domain, function.getFiles(), target, function.getParameters());
     String trialId = UUID.randomUUID().toString();
     long expiresAt = System.currentTimeMillis() + timeoutMinutes * 60000L;
     String sandboxId = null;
@@ -124,7 +133,7 @@ public class ActionTrialService {
       var admission = authorization.requireExecution(subject, action,
           new io.ontomato.dataengine.service.authorization.AuthorizationService.Standalone(), sandboxTarget);
       var result = execute(trialId, action, bound, params, lang, user, permission, timeoutMinutes,
-          sandboxTarget, admission, callerToken);
+          sandboxTarget, admission, callerToken, uploadedFiles);
       var trial = trials.record(trialId, domain, action.getId(), digest, result, user.getId());
       String status = trials.statusCode(trial);
       return JSONObject.of("trialId", trial.id(), "actionId", actionId, "digest", digest,
@@ -144,7 +153,8 @@ public class ActionTrialService {
 
   private PythonExecuteResult execute(String trialId, Action action, Function function, JSONObject params,
       String lang, User user, UserDataPermission permission, int timeoutMinutes, ExecutionTarget target,
-      CapabilityGrantLookup.Admission admission, String callerToken) throws Exception {
+      CapabilityGrantLookup.Admission admission, String callerToken,
+      List<ActionExecutionFiles.UploadedFile> uploadedFiles) throws Exception {
     long started = System.currentTimeMillis();
     try {
       if (action.getTarget() != null) {
@@ -163,7 +173,7 @@ public class ActionTrialService {
           new io.ontomato.dataengine.service.authorization.AuthorizationService.Standalone());
       Object[] execution = programs.execute(trialId, function, user.getId(), permission, target.sandboxId(),
           lang, timeoutMinutes, user.getDomainId(),
-          new ABCProgramService.ExecutionContext(null, snapshot, target, grant, callerToken));
+          new ABCProgramService.ExecutionContext(null, snapshot, target, grant, callerToken, uploadedFiles));
       PythonExecuteResult result = (PythonExecuteResult) execution[1];
       if (ActionTrialStore.passed(result)) {
         if (execution[0] != null)

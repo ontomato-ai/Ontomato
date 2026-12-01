@@ -1,5 +1,6 @@
 package io.ontomato.dataengine.dataAdapter;
 
+import io.ontomato.dataengine.service.sys.bean.permission.UserDataPermission;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.List;
@@ -141,12 +142,18 @@ public interface DataAdapter {
 	public void deleteEdge(String namespace, String relationName, String sourceClassName, String sourceObjId, String targetClassName, String targetObjId) throws Exception;
 	
 	public Map<String, Object> query(JSONObject dsl, String sandboxId, String domainId, VectorResourceDao vectorResourceDao, DataRagConfig dataRagConfig) throws Exception;
+
+    default Map<String, Object> query(JSONObject dsl, String sandboxId, String domainId,
+            VectorResourceDao vectors, DataRagConfig config, UserDataPermission permission) throws Exception {
+        throw new UnsupportedOperationException("Permission-scoped sandbox queries are unsupported");
+    }
 	
 	/**
 	 * Query the current value of a single object's vector attribute.
 	 *
 	 * <p>A vector attribute is stored as a text column holding the JSON array string
-	 * {@code [{"path":"...","text":"..."},...]}. This method returns that array parsed
+	 * {@code [{"path":"...","text":"...","name":"..."},...]} (with {@code name} omitted when
+	 * no original filename was saved). This method returns that array parsed
 	 * into a {@link JSONArray} (empty array when the attribute is null/blank).
 	 * If the object does not exist, an {@link IllegalArgumentException} is thrown.</p>
 	 *

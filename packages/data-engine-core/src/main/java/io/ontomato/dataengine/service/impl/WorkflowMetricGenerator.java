@@ -1,6 +1,8 @@
 package io.ontomato.dataengine.service.impl;
 
+import io.ontomato.dataengine.service.FunctionPackage;
 import io.ontomato.dataengine.service.WorkflowRunQueries;
+import io.ontomato.dataengine.bean.function.FunctionFile;
 import io.ontomato.dataengine.bean.metricView.MetricView.WorkflowSource;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -40,10 +42,6 @@ public class WorkflowMetricGenerator {
     /** The locale used for stored labels; the labels themselves are supplied explicitly. */
     private static final String LANG = "zh-CN";
 
-    /** The only pointer shape this generator produces: the first object's first condition value. */
-    private static final String CONDITION_VALUE_POINTER =
-            "/answer/steps/0/graph/patterns/0/objects/0/conditions/properties/value";
-
     private final MetricViewService metrics;
     private final AdminService admin;
 
@@ -73,16 +71,18 @@ public class WorkflowMetricGenerator {
             return new Generated(names, warnings);
         }
 
-        Map<String, String> labels = labels(workflow.getDomainId(), contract);
+        Map<String, Object> rule = admin.getJSONRule(workflow.getDomainId());
+        List<Map<String, Object>> classDefs = classDefs(rule);
+        Map<String, String> labels = labels(rule, contract);
         List<MetricView> existing = metrics.queryList(null, null, null, workflow.getDomainId());
 
         try {
-            names.add(upsert(existing, myPending(workflow, contract, labels)));
+            names.add(upsert(existing, myPending(workflow, contract, labels, classDefs)));
         } catch (Exception error) {
             warnings.add("「我的待办」生成失败: " + error.getMessage());
         }
         try {
-            names.add(upsert(existing, runById(workflow, contract, labels)));
+            names.add(upsert(existing, runById(workflow, contract, labels, classDefs)));
         } catch (Exception error) {
             warnings.add("「单据详情」生成失败: " + error.getMessage());
         }
@@ -91,69 +91,59 @@ public class WorkflowMetricGenerator {
 
     // ---------------------------------------------------------------- the two definitions
 
-    private MetricView myPending(Workflow workflow, RunContract contract, Map<String, String> labels) {
-        // A standalone copy of the package has no authenticated workflow grant context.
-        var bundle = WorkflowRunQueries.pendingPackage(contract);
+    private MetricView myPending(Workflow workflow, RunContract contract, Map<String, String> labels,
+                                 List<Map<String, Object>> classDefs) {
+        // A standalone copy of the files has no authenticated workflow grant context.
+        JSONObject dsl = WorkflowRunQueries.pendingDsl(contract);
+        List<FunctionFile> files = WorkflowRunQueries.pendingFiles(contract);
         var pendingLabels = new LinkedHashMap<String, String>();
         for (String field : List.of(contract.getIdField(), contract.getStepField(), contract.getStatusField()))
             pendingLabels.put(field, labels.get(field));
+        var explanation = FunctionPackage.buildPlatformGeneratedExplanation(
+                files,
+                dsl,
+                new JSONObject(new LinkedHashMap<>(pendingLabels)),
+                classDefs,
+                "查询当前用户在流程中的待办单据",
+                "读取 query.json 中的待办查询定义，并在运行时按当前用户的流程节点权限过滤结果。",
+                LANG);
         var metric = metric(workflow.getDomainId(), "我的待办 · " + workflow.getName(),
                 "当前用户在本流程有权处理的开放单据。", "我有什么待办",
-                List.of("我有什么待办", "我的待办", "待办列表", workflow.getName()), bundle, pendingLabels);
+                List.of("我有什么待办", "我的待办", "待办列表", workflow.getName()),
+                files, List.of(), explanation);
         metric.setWorkflowSource(new WorkflowSource(workflow.getId(), workflow.getVersion(), WorkflowSource.Purpose.pending));
         return metric;
     }
 
-    private MetricView runById(Workflow workflow, RunContract contract, Map<String, String> labels) {
-        JSONObject dsl = WorkflowRunQueries.dsl(contract, JSONArray.of(condition(contract.getIdField(), "=", "{{runId}}")), true);
-        JSONObject packageBundle =
-                packageBundle(contract, "runId", "", "单据主键", CONDITION_VALUE_POINTER, dsl);
-
+    private MetricView runById(Workflow workflow, RunContract contract, Map<String, String> labels,
+                               List<Map<String, Object>> classDefs) {
+        JSONObject dsl = WorkflowRunQueries.detailDsl(contract);
+        List<FunctionFile> files = WorkflowRunQueries.detailFiles(contract);
+        Parameter runId = new Parameter();
+        runId.setName("runId");
+        runId.setType(Parameter.TYPE_STRING);
+        runId.setValue("");
+        runId.setDescription("单据主键");
+        runId.setClassNames(List.of(contract.getClassName()));
+        var explanation = FunctionPackage.buildPlatformGeneratedExplanation(
+                files,
+                dsl,
+                new JSONObject(new LinkedHashMap<>(labels)),
+                classDefs,
+                "按主键查询流程单据详情",
+                "读取 query.json 并以参数 runId 替换主键条件后查询单据当前节点与状态。",
+                LANG);
         var metric = metric(
                 workflow.getDomainId(),
                 "单据详情 · " + workflow.getName(),
                 "按主键查看" + workflow.getName() + "的一张单据的当前节点与状态。",
                 "这张单现在到哪一步了",
                 List.of("这张单到什么状态了", "查单据进度", "单据详情", workflow.getName()),
-                packageBundle,
-                labels);
+                files,
+                List.of(runId),
+                explanation);
         metric.setWorkflowSource(new WorkflowSource(workflow.getId(), workflow.getVersion(), WorkflowSource.Purpose.detail));
         return metric;
-    }
-
-    /** One DSL step over the run class, projected to the contract's four readable fields. */
-    /** The detail query binds the caller-supplied object key into its only condition. */
-    private JSONObject packageBundle(
-            RunContract contract,
-            String parameterName,
-            String initialValue,
-            String description,
-            String pointer,
-            JSONObject dsl) {
-        JSONObject parameterDefinition = JSONObject.of(
-                "name", parameterName,
-                "type", Parameter.TYPE_STRING,
-                "value", initialValue,
-                "description", description,
-                "classNames", JSONArray.of(contract.getClassName()));
-        JSONObject manifest = JSONObject.of(
-                "schema", "ontomato.query-package.v1",
-                "entry", JSONObject.of("kind", "dsl", "query", "main"),
-                "queries", JSONObject.of("main", "query.json"),
-                "modules", new JSONArray(),
-                "parameterDefs", JSONArray.of(parameterDefinition),
-                "parameterBindings", JSONArray.of(
-                        JSONObject.of("parameter", parameterName, "query", "main", "pointer", pointer)),
-                "computation", null);
-        return JSONObject.of(
-                "manifest", manifest,
-                "files", JSONArray.of(
-                        JSONObject.of("path", "query.json", "content", JSONObject.toJSONString(dsl))));
-    }
-
-    /** A condition the pointer can target: the leaf is {@code value} on an object that has an operator. */
-    private JSONObject condition(String field, String operator, String value) {
-        return JSONObject.of("field", field, "operator", operator, "value", value);
     }
 
     private MetricView metric(
@@ -162,16 +152,24 @@ public class WorkflowMetricGenerator {
             String description,
             String originQuestion,
             List<String> matchQuestions,
-            JSONObject packageBundle,
-            Map<String, String> labels) {
+            List<FunctionFile> files,
+            List<Parameter> parameters,
+            FunctionPackage.DeterministicExplanation explanation) {
         Function function = new Function();
         function.setName(name);
         function.setOperation(Function.OPERATION_READ);
         function.setOrigin(Function.ORIGIN_USER);
         function.setDescription(description);
-        function.setQueryPackage(packageBundle);
+        function.setFiles(files);
+        function.setParameters(new ArrayList<>(parameters));
+        function.setCodeSegments(explanation.codeSegments());
+        function.setBusinessMeaning(explanation.businessMeaning());
+        function.setCodeHash(explanation.codeHash());
+        function.setExplanationVersion(explanation.explanationVersion());
         ReturnDef returns = new ReturnDef();
-        returns.setColumnLabels(new JSONObject(new LinkedHashMap<>(labels)));
+        returns.setSourceAnalysis(explanation.sourceAnalysis());
+        returns.setColumnLabels(FunctionPackage.extractLabels(explanation.sourceAnalysis()));
+        returns.setClassNames(FunctionPackage.sourceClasses(explanation.sourceAnalysis()));
         returns.setIsVoid(false);
         function.setReturnDef(returns);
 
@@ -208,9 +206,9 @@ public class WorkflowMetricGenerator {
      * <p>The label map must describe exactly the query's output columns: an extra entry fails the
      * package contract, and a missing one leaves a column unlabelled for the agent to guess at.</p>
      */
-    private Map<String, String> labels(String domainId, RunContract contract) {
+    private Map<String, String> labels(Map<String, Object> rule, RunContract contract) {
         String className = contract.getClassName();
-        Map<String, String> declared = declaredLabels(domainId, className);
+        Map<String, String> declared = declaredLabels(rule, className);
         Map<String, String> labels = new LinkedHashMap<>();
         for (String field : List.of(
                 contract.getIdField(), contract.getStepField(), contract.getStatusField(),
@@ -221,10 +219,15 @@ public class WorkflowMetricGenerator {
         return labels;
     }
 
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> classDefs(Map<String, Object> rule) {
+        return rule != null && rule.get("classDef") instanceof List<?> list
+                ? (List<Map<String, Object>>) list : List.of();
+    }
+
     /** Every attribute label the class definition declares. */
-    private Map<String, String> declaredLabels(String domainId, String className) {
+    private Map<String, String> declaredLabels(Map<String, Object> rule, String className) {
         Map<String, String> labels = new LinkedHashMap<>();
-        Map<String, Object> rule = admin.getJSONRule(domainId);
         if (rule == null || !(rule.get("classDef") instanceof List<?> definitions)) return labels;
         for (Object definition : definitions) {
             if (!(definition instanceof Map<?, ?> candidate)) continue;

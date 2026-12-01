@@ -5,16 +5,25 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.ArgumentMatchers.startsWith;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.alibaba.fastjson2.JSON;
+import com.alibaba.fastjson2.JSONArray;
+import com.alibaba.fastjson2.JSONObject;
+import io.ontomato.dataengine.bean.function.Function;
+import io.ontomato.dataengine.bean.function.Parameter;
+import io.ontomato.dataengine.bean.metricView.MetricView;
 import io.ontomato.dataengine.dao.BusinessConfigConnectionUpgrade;
 import io.ontomato.dataengine.dao.BusinessConfigDao;
 import io.ontomato.dataengine.dataAdapter.ConnectionSecretCodec;
+import io.ontomato.dataengine.service.FunctionPackage;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -24,12 +33,14 @@ import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.mockito.ArgumentMatchers;
 import org.springframework.boot.DefaultApplicationArguments;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.scheduling.config.TaskManagementConfigUtils;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -110,6 +121,90 @@ class OfflineDataEngineMigrationTest {
     assertEquals(List.of(), executed);
   }
 
+  @Test
+  void functionCommandRemovesOnlyTheEmptyDomainRowWithoutStartingRuntime(@TempDir Path output)
+      throws Exception {
+    var input = output.resolve("functions.jsonl");
+    var report = output.resolve("results.jsonl");
+    Files.writeString(input, "{\"id\":\"no-domain\"}\n");
+
+    var beans = OfflineDataEngineMigration.run(new String[] {
+        Application.class.getName(), "functions", input.toString(), report.toString()});
+
+    assertFalse(beans.contains("runtimeCleanup"));
+    assertFalse(beans.contains("businessConfigDao"));
+    assertEquals("removed", JSON.parseObject(Files.readString(report)).getString("status"));
+  }
+
+  @Test
+  void placeholderPreservesTheOriginalFileAndWithdrawsItsMetric() {
+    JdbcTemplate jdbc = mock(JdbcTemplate.class);
+    var original = function("legacy", "domain-a");
+    var retired = new Parameter();
+    retired.setName("upload");
+    retired.setType("TYPE_VECTOR");
+    original.setParameters(List.of(retired));
+    when(jdbc.query(startsWith("SELECT id,"), ArgumentMatchers.<RowMapper<Function>>any(), eq("legacy")))
+        .thenReturn(List.of(original));
+    when(jdbc.update(startsWith("INSERT INTO function"), any(Object[].class))).thenReturn(1);
+    when(jdbc.queryForObject(startsWith("SELECT status"), eq(String.class), eq("metric"),
+        eq("domain-a"), eq("legacy"))).thenReturn(MetricView.STATUS_PUBLISHED);
+    when(jdbc.queryForObject(startsWith("UPDATE metric_view"), eq(Boolean.class),
+        eq(MetricView.STATUS_UNUSED), anyLong(), isNull(), eq(MetricView.STATUS_PUBLISHED),
+        eq(false), eq("metric"), eq("domain-a"))).thenReturn(true);
+    String script = "print('legacy output')\n";
+    String originalParameters = "[{\"name\":\"upload\",\"type\":\"TYPE_VECTOR\"}]";
+
+    var result = new OfflineFunctionUpgrade(jdbc, new Application().transactions()).apply(
+        JSONObject.of("id", "legacy", "domainId", "domain-a", "reason", "无法确认旧取数调用",
+            "originalCode", script, "classDefs", new JSONArray(), "metricIds", JSONArray.of("metric"),
+            "placeholderParameters", new JSONArray(), "originalParametersJson", originalParameters));
+
+    assertEquals("placeholder", result.getString("status"));
+    assertEquals(MetricView.STATUS_UNUSED, result.getJSONArray("metrics").getJSONObject(0).getString("status"));
+    assertFalse(original.isPublished());
+    assertFalse(FunctionPackage.isExplanationReady(original));
+    assertEquals(script, FunctionPackage.findFile(original.getFiles(), "legacy/original.py").getContent());
+    assertTrue(original.getParameters().isEmpty());
+    assertEquals(originalParameters, FunctionPackage.findFile(original.getFiles(), "legacy/parameters.json").getContent());
+    assertTrue(FunctionPackage.entryContent(original.getFiles()).startsWith("# ontomato-python:2\nraise RuntimeError"));
+    assertFalse(FunctionPackage.entryContent(original.getFiles()).contains("legacy/original.py"));
+    verify(jdbc).queryForObject(startsWith("UPDATE metric_view"), eq(Boolean.class),
+        eq(MetricView.STATUS_UNUSED), anyLong(), isNull(), eq(MetricView.STATUS_PUBLISHED),
+        eq(false), eq("metric"), eq("domain-a"));
+  }
+
+  @Test
+  void convertedFileDefinitionUsesTheOwnerWriter() {
+    JdbcTemplate jdbc = mock(JdbcTemplate.class);
+    var original = function("file-action", "domain-a");
+    original.setOperation(Function.OPERATION_WRITE);
+    var retired = new Parameter();
+    retired.setName("upload");
+    retired.setType("TYPE_VECTOR");
+    original.setParameters(List.of(retired));
+    when(jdbc.query(startsWith("SELECT id,"), ArgumentMatchers.<RowMapper<Function>>any(), eq("file-action")))
+        .thenReturn(List.of(original));
+    when(jdbc.update(startsWith("INSERT INTO function"), any(Object[].class))).thenReturn(1);
+
+    var result = new OfflineFunctionUpgrade(jdbc, new Application().transactions()).apply(
+        JSONObject.of("id", "file-action", "domainId", "domain-a", "classDefs", new JSONArray(),
+            "queries", new JSONArray(), "files", JSONArray.of(JSONObject.of(
+                "path", "main.py", "content", "# ontomato-python:2\nprint(parameters['upload']['path'])\n")),
+            "parameters", JSONArray.of(JSONObject.of("name", "upload", "type", Parameter.TYPE_FILE))));
+
+    assertEquals("converted", result.getString("status"));
+    assertEquals(Parameter.TYPE_FILE, original.getParameters().getFirst().getType());
+  }
+
+  private static Function function(String id, String domain) {
+    var function = new Function();
+    function.setId(id);
+    function.setDomainId(domain);
+    function.setOperation(Function.OPERATION_READ);
+    return function;
+  }
+
   @Configuration(proxyBeanMethods = false)
   @EnableScheduling
   @Import({DataEngineMigrationRunner.class, BusinessConfigConnectionUpgrade.class})
@@ -133,6 +228,8 @@ class OfflineDataEngineMigrationTest {
     @Bean
     JdbcTemplate jdbcTemplate() {
       JdbcTemplate db = mock(JdbcTemplate.class);
+      when(db.query(startsWith("SELECT id,"), ArgumentMatchers.<RowMapper<Function>>any(), eq("no-domain")))
+          .thenReturn(List.of(function("no-domain", null)));
       when(db.queryForObject(startsWith("SELECT count(*)"), eq(Integer.class), anyString()))
           .thenAnswer(call -> applied.contains(call.getArgument(2)) ? 1 : 0);
       when(db.update(startsWith("INSERT INTO " + DataEngineMigrationRunner.TABLE), anyString()))

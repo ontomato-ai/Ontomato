@@ -40,7 +40,7 @@ public class ProductSourceFunctions {
         JSONObject source=JSONObject.from(artifact);
         if(!existing.isEmpty()){if(!JSON.parseObject(existing.getFirst()).equals(JSON.parseObject(source.toJSONString())))throw new IllegalArgumentException("Published product Function artifacts are immutable");return id;}
         long now=System.currentTimeMillis();
-        db.update("INSERT INTO function(id,name,origin,operation,parameters,code,domain_id,source_artifact,create_timestamp,modify_timestamp) VALUES(?,?,'USER','OPERATION_PRODUCT','[]',NULL,?,?::jsonb,?,?)",id,artifact.name(),domain,source.toJSONString(),now,now);
+        db.update("INSERT INTO function(id,name,origin,operation,parameters,domain_id,source_artifact,create_timestamp,modify_timestamp) VALUES(?,?,'USER','OPERATION_PRODUCT','[]',?,?::jsonb,?,?)",id,artifact.name(),domain,source.toJSONString(),now,now);
         return id;
     }
 }

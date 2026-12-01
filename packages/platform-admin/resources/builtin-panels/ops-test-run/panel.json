@@ -1,0 +1,238 @@
+{
+  "manifest": {
+    "state": {
+      "activeRun": {
+        "type": {
+          "kind": "object",
+          "objectType": "platform:AutotestRun"
+        }
+      },
+      "selectedCaseSet": {
+        "type": {
+          "kind": "object",
+          "objectType": "platform:AutotestCaseSet"
+        }
+      }
+    },
+    "members": {
+      "runForm": {
+        "component": "ObjectForm",
+        "type": "platform:AutotestRun",
+        "data": {
+          "createForm": "createForm"
+        },
+        "config": {
+          "actions": "none"
+        },
+        "name": "Test run configuration",
+        "description": "Configure concurrency, rounds, per-case timeout, mode, case set, or temporary test inputs",
+        "id": "builtin-product-9c4f3b80-7d2a-4e91-a615-4c8e2d1a0001"
+      },
+      "startRun": {
+        "component": "OperationButton",
+        "type": "platform:AutotestRun",
+        "operation": "autotestRun.start",
+        "draft": "runForm",
+        "config": {
+          "type": "primary",
+          "size": "small",
+          "labelKey": "panel.start",
+          "notifySuccess": false
+        },
+        "name": "Start test run",
+        "description": "Start a new automated test batch using the current configuration draft",
+        "id": "builtin-product-9c4f3b80-7d2a-4e91-a615-4c8e2d1a0002"
+      },
+      "stopRun": {
+        "component": "OperationButton",
+        "target": "activeRun",
+        "operation": "autotestRun.stop",
+        "config": {
+          "type": "danger",
+          "plain": true,
+          "size": "small",
+          "labelKey": "panel.stop",
+          "notifySuccess": false
+        },
+        "name": "Stop test run",
+        "description": "Request graceful stop for the currently running automated test batch",
+        "id": "builtin-product-9c4f3b80-7d2a-4e91-a615-4c8e2d1a0003"
+      },
+      "activeCheck": {
+        "component": "TypedValue",
+        "type": "platform:AutotestRun",
+        "data": {
+          "record": "active"
+        },
+        "config": {
+          "field": "runId",
+          "emptyText": ""
+        },
+        "name": "Active run discovery",
+        "description": "Discovers any active automated test run when the page opens idle so progress and terminal reattach",
+        "id": "builtin-product-9c4f3b80-7d2a-4e91-a615-4c8e2d1a0004"
+      },
+      "caseSetSummary": {
+        "component": "TypedValue",
+        "target": "selectedCaseSet",
+        "data": {
+          "record": "record"
+        },
+        "config": {
+          "field": "caseCount",
+          "emptyText": "0"
+        },
+        "name": "Selected case set summary",
+        "description": "Reads the selected case set's case count for the idle readiness preview",
+        "id": "builtin-product-9c4f3b80-7d2a-4e91-a615-4c8e2d1a0005"
+      },
+      "progressCard": {
+        "component": "MetricCard",
+        "target": "activeRun",
+        "data": {
+          "record": "progress"
+        },
+        "config": {
+          "variant": "compact",
+          "surface": "bare",
+          "showLabel": false,
+          "columns": 3,
+          "emptyText": "—",
+          "items": [
+            { "field": "completedFraction" },
+            { "field": "correctText" },
+            { "field": "wrongText" },
+            { "field": "abnormalText" },
+            { "field": "accuracyText" }
+          ]
+        },
+        "name": "Execution progress",
+        "description": "Live owner-computed test execution progress statistics",
+        "id": "builtin-product-9c4f3b80-7d2a-4e91-a615-4c8e2d1a0006"
+      },
+      "runTerminal": {
+        "component": "LogTerminal",
+        "target": "activeRun",
+        "data": {
+          "lines": "events"
+        },
+        "config": {
+          "titleKey": "panel.terminal",
+          "emptyTitleKey": "panel.waitingLog",
+          "emptyHintKey": "panel.startTestLogHint"
+        },
+        "name": "Execution terminal",
+        "description": "Live append-only terminal stream of automated test execution logs",
+        "id": "builtin-product-9c4f3b80-7d2a-4e91-a615-4c8e2d1a0007"
+      }
+    }
+  },
+  "content": {
+    "messages": {
+      "en": {
+        "panel.start": "Start",
+        "panel.stop": "Stop",
+        "panel.ready": "Ready",
+        "panel.correctCount": "{count} Correct",
+        "panel.wrongCount": "{count} Wrong",
+        "panel.abnormalCount": "{count} Abnormal",
+        "panel.accuracyRate": "Accuracy {rate}%",
+        "panel.terminal": "Terminal",
+        "panel.waitingLog": "Waiting for Logs",
+        "panel.startTestLogHint": "Logs will appear here after starting test",
+        "panel.resizePanes": "Resize configuration and terminal panes"
+      },
+      "zh-CN": {
+        "panel.start": "开始",
+        "panel.stop": "停止",
+        "panel.ready": "就绪",
+        "panel.correctCount": "{count} 正确",
+        "panel.wrongCount": "{count} 错误",
+        "panel.abnormalCount": "{count} 异常",
+        "panel.accuracyRate": "正确率 {rate}%",
+        "panel.terminal": "终端",
+        "panel.waitingLog": "等待日志",
+        "panel.startTestLogHint": "启动测试后日志将在此显示",
+        "panel.resizePanes": "拖动调整配置区与终端区宽度"
+      },
+      "zh-TW": {
+        "panel.start": "開始",
+        "panel.stop": "停止",
+        "panel.ready": "就緒",
+        "panel.correctCount": "{count} 正確",
+        "panel.wrongCount": "{count} 錯誤",
+        "panel.abnormalCount": "{count} 異常",
+        "panel.accuracyRate": "正確率 {rate}%",
+        "panel.terminal": "終端",
+        "panel.waitingLog": "等待日誌",
+        "panel.startTestLogHint": "啟動測試後日誌將在此顯示",
+        "panel.resizePanes": "拖曳調整設定區與終端區寬度"
+      },
+      "ja": {
+        "panel.start": "開始",
+        "panel.stop": "停止",
+        "panel.ready": "準備完了",
+        "panel.correctCount": "{count} 正解",
+        "panel.wrongCount": "{count} 不正解",
+        "panel.abnormalCount": "{count} 異常",
+        "panel.accuracyRate": "正解率 {rate}%",
+        "panel.terminal": "ターミナル",
+        "panel.waitingLog": "ログ待機中",
+        "panel.startTestLogHint": "テストを開始するとここにログが表示されます",
+        "panel.resizePanes": "設定ペインとターミナルペインの幅を調整"
+      },
+      "de": {
+        "panel.start": "Starten",
+        "panel.stop": "Stoppen",
+        "panel.ready": "Bereit",
+        "panel.correctCount": "{count} Korrekt",
+        "panel.wrongCount": "{count} Falsch",
+        "panel.abnormalCount": "{count} Anomal",
+        "panel.accuracyRate": "Genauigkeit {rate}%",
+        "panel.terminal": "Terminal",
+        "panel.waitingLog": "Warten auf Protokolle",
+        "panel.startTestLogHint": "Protokolle erscheinen hier nach dem Teststart",
+        "panel.resizePanes": "Breite von Konfigurations- und Terminalbereich anpassen"
+      },
+      "fr": {
+        "panel.start": "Démarrer",
+        "panel.stop": "Arrêter",
+        "panel.ready": "Prêt",
+        "panel.correctCount": "{count} Correct",
+        "panel.wrongCount": "{count} Incorrect",
+        "panel.abnormalCount": "{count} Anormal",
+        "panel.accuracyRate": "Précision {rate}%",
+        "panel.terminal": "Terminal",
+        "panel.waitingLog": "En attente des journaux",
+        "panel.startTestLogHint": "Les journaux apparaîtront ici après le démarrage du test",
+        "panel.resizePanes": "Redimensionner les volets de configuration et de terminal"
+      },
+      "it": {
+        "panel.start": "Avvia",
+        "panel.stop": "Ferma",
+        "panel.ready": "Pronto",
+        "panel.correctCount": "{count} Corretti",
+        "panel.wrongCount": "{count} Errati",
+        "panel.abnormalCount": "{count} Anomali",
+        "panel.accuracyRate": "Accuratezza {rate}%",
+        "panel.terminal": "Terminale",
+        "panel.waitingLog": "In attesa dei log",
+        "panel.startTestLogHint": "I log appariranno qui dopo l'avvio del test",
+        "panel.resizePanes": "Ridimensiona i pannelli di configurazione e terminale"
+      },
+      "ar": {
+        "panel.start": "بدء",
+        "panel.stop": "إيقاف",
+        "panel.ready": "جاهز",
+        "panel.correctCount": "{count} صحيح",
+        "panel.wrongCount": "{count} خاطئ",
+        "panel.abnormalCount": "{count} غير طبيعي",
+        "panel.accuracyRate": "الدقة {rate}%",
+        "panel.terminal": "الطرفية",
+        "panel.waitingLog": "في انتظار السجلات",
+        "panel.startTestLogHint": "ستظهر السجلات هنا بعد بدء الاختبار",
+        "panel.resizePanes": "تغيير عرض لوحتي الإعداد والطرفية"
+      }
+    }
+  }
+}

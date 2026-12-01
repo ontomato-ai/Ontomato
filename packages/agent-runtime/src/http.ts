@@ -32,7 +32,7 @@ import type {
 } from "@ontomato/contracts/agent-runtime-events";
 import { AgentRuntime } from "./runtime";
 import { RuntimeError } from "./errors";
-import { chatModelSelectionCheckRequestSchema } from "@ontomato/contracts/model-settings";
+import { chatModelSelectionCheckRequestSchema, reasoningSelectionSchema } from "@ontomato/contracts/model-settings";
 import { runtimeEmbeddingsRequestSchema } from "@ontomato/contracts/runtime-embeddings";
 import { litellmEntry } from "./model";
 import { SESSION_FILE_MAX_BYTES } from "@ontomato/contracts/session-file";
@@ -129,6 +129,26 @@ export function createRuntimeHttp(runtime: AgentRuntime) {
       throw new RuntimeError(413, "SESSION_FILE_TOO_LARGE", "The session file exceeds the size limit");
     res.status(201).json(await runtime.stageFile(ctx.scope, sessionId, bytes));
   }));
+  // Code execution may carry base64-encoded Action file inputs (up to 40MB raw total); keep 32mb global default for all other routes.
+  app.post(
+    "/v1/code-executions",
+    express.json({ limit: "64mb" }),
+    route(async (req, res) => {
+      const ctx = scope(req),
+        headers = runtimeAdmissionHeadersSchema.parse(req.headers);
+      res
+        .status(202)
+        .json(
+          await runtime.code.start(
+            ctx.host,
+            ctx.scope,
+            headers["idempotency-key"],
+            ctx.correlationId,
+            req.body,
+          ),
+        );
+    }),
+  );
   app.use(express.json({ limit: "32mb" }));
   app.use("/v1/workspaces", workspaceRouter(runtime, req => scope(req).scope));
   app.get("/v1/logs", route(async (req, res) => {
@@ -172,6 +192,36 @@ export function createRuntimeHttp(runtime: AgentRuntime) {
     const controller = new AbortController();
     res.on("close", () => controller.abort());
     res.json(await runtime.gateway.discover(draft, controller.signal));
+  }));
+  /** One direct tool-less chat completion using a configured domain model (e.g., fast column lineage). */
+  app.post("/v1/models/chat", route(async (req, res) => {
+    const ctx = scope(req);
+    const body = z.object({
+      model: z.string().min(1).nullish(),
+      reasoningLevel: reasoningSelectionSchema.nullish(),
+      preferLowestReasoning: z.boolean().optional(),
+      systemPrompt: z.string().nullish(),
+      prompt: z.string().min(1),
+    }).strict().parse(req.body);
+    const config = await runtime.models.resolveChat(
+      ctx.scope.domainId,
+      body.model ?? null,
+      body.reasoningLevel ?? null,
+      body.preferLowestReasoning === true,
+    );
+    const controller = new AbortController();
+    res.on("close", () => controller.abort());
+    const lease = await runtime.gateway.lease({ [config.name]: litellmEntry(config) });
+    const messages: Array<{ role: "system" | "user"; content: string }> = [];
+    if (body.systemPrompt && body.systemPrompt.trim())
+      messages.push({ role: "system", content: body.systemPrompt });
+    messages.push({ role: "user", content: body.prompt });
+    try {
+      const result = await runtime.gateway.chatMessages(lease, config.name, messages, ctx.correlationId, controller.signal);
+      if (!controller.signal.aborted) res.json(result);
+    } finally {
+      await runtime.gateway.release(lease);
+    }
   }));
   /** A vector rebuild has no session: its lease lasts the batch, and is revoked when the batch ends or is cancelled. */
   app.post("/v1/models/embeddings", route(async (req, res) => {
@@ -223,24 +273,6 @@ export function createRuntimeHttp(runtime: AgentRuntime) {
     const tools = await runtime.mcp.discover(ctx.scope, id, ctx.correlationId, controller.signal);
     if (!controller.signal.aborted) res.json({ tools });
   }));
-  app.post(
-    "/v1/code-executions",
-    route(async (req, res) => {
-      const ctx = scope(req),
-        headers = runtimeAdmissionHeadersSchema.parse(req.headers);
-      res
-        .status(202)
-        .json(
-          await runtime.code.start(
-            ctx.host,
-            ctx.scope,
-            headers["idempotency-key"],
-            ctx.correlationId,
-            req.body,
-          ),
-        );
-    }),
-  );
   app.get(
     "/v1/code-executions/:id",
     route(async (req, res) => {

@@ -3,6 +3,7 @@ package io.ontomato.dataengine.service.impl;
 import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONObject;
 import io.ontomato.dataengine.bean.PythonExecuteResult;
+import io.ontomato.dataengine.bean.function.FunctionFile;
 import io.ontomato.dataengine.service.*;
 import java.util.ArrayList;
 import java.util.List;
@@ -36,9 +37,35 @@ public class PythonExecuteServiceImpl implements PythonExecuteService {
       JSONObject parameters,
       Map<String, String> inputFiles)
       throws Exception {
+    var files = new ArrayList<FunctionFile>();
+    files.add(new FunctionFile(FunctionPackage.ENTRY_PATH, code == null ? "" : code));
+    for (var file : inputFiles.entrySet()) {
+      if (FunctionPackage.ENTRY_PATH.equals(file.getKey()) || FunctionPackage.RESERVED_PATHS.contains(file.getKey()))
+        throw new ProgramExecutionException(ProgramExecutionException.Reason.INPUT_CONFLICT, lang);
+      files.add(new FunctionFile(file.getKey(), file.getValue()));
+    }
+    return executeFiles(sessionId, files, timeoutMinutes, lang, authority, parameters);
+  }
+
+  @Override
+  public PythonExecuteResult executeFiles(
+      String sessionId, List<FunctionFile> inputFiles, int timeoutMinutes, String lang,
+      PythonAuthority authority, JSONObject parameters) throws Exception {
+    return executeFiles(sessionId, inputFiles, timeoutMinutes, lang, authority, parameters, List.of());
+  }
+
+  @Override
+  public PythonExecuteResult executeFiles(
+      String sessionId, List<FunctionFile> inputFiles, int timeoutMinutes, String lang,
+      PythonAuthority authority, JSONObject parameters,
+      List<ActionExecutionFiles.UploadedFile> uploadedFiles) throws Exception {
     if (authority.domainId() == null)
       throw new ProgramExecutionException(ProgramExecutionException.Reason.DOMAIN_REQUIRED, lang);
-    if (authority.purpose() != null) PythonProgramProtocol.requireSupported(code, lang);
+    var bundle = FunctionPackage.normalize(inputFiles);
+    var entry = FunctionPackage.findFile(bundle, FunctionPackage.ENTRY_PATH);
+    if (entry == null)
+      throw new IllegalArgumentException("Function.files must include " + FunctionPackage.ENTRY_PATH);
+    PythonProgramProtocol.requireSupported(entry.getContent(), lang);
     String id =
         authority.executionId() == null ? UUID.randomUUID().toString() : authority.executionId();
     UUID.fromString(id);
@@ -46,14 +73,19 @@ public class PythonExecuteServiceImpl implements PythonExecuteService {
     if (authority.parentGrant() != null)
       timeout = Math.min(timeout, authority.parentGrant().expiresAt() - started);
     if (timeout <= 0) throw new ProgramExecutionException(ProgramExecutionException.Reason.AUTHORITY_EXPIRED, lang);
-    String token =
-        authority.purpose() == null
-                ? null
-                : authority.packageInput() != null
-                ? grants.issuePackage(authority, id, started + timeout)
-                : grants.issueExecution(authority, id, started + timeout);
+    String token = authority.purpose() == null ? null : grants.issueExecution(authority, id, started + timeout);
     List<Map<String, String>> files = new ArrayList<>();
-    files.add(Map.of("path", "program.py", "content", code));
+    for (var file : bundle) files.add(Map.of("path", file.getPath(), "content", file.getContent()));
+    if (uploadedFiles != null) {
+      for (var uploaded : uploadedFiles) {
+        if (uploaded == null || uploaded.path() == null
+            || !uploaded.path().startsWith(FunctionPackage.UPLOADS_PREFIX)
+            || uploaded.base64Content() == null) {
+          throw new IllegalArgumentException("Uploaded runtime files must be staged under " + FunctionPackage.UPLOADS_PREFIX);
+        }
+        files.add(Map.of("path", uploaded.path(), "content", uploaded.base64Content(), "encoding", "base64"));
+      }
+    }
     files.add(Map.of("path", "query_runtime.py", "content", runtime.pythonHelper()));
     files.add(
         Map.of(
@@ -63,11 +95,6 @@ public class PythonExecuteServiceImpl implements PythonExecuteService {
             JSON.toJSONString(
                 parameters == null ? new JSONObject() : parameters,
                 com.alibaba.fastjson2.JSONWriter.Feature.WriteMapNullValue)));
-    for (var file : inputFiles.entrySet()) {
-      if (file.getKey().equals("program.py") || file.getKey().equals("parameters.json") || file.getKey().equals("query_runtime.py") || file.getKey().equals("identity.json"))
-        throw new ProgramExecutionException(ProgramExecutionException.Reason.INPUT_CONFLICT, lang);
-      files.add(Map.of("path", file.getKey(), "content", file.getValue()));
-    }
     // The identity snapshot goes in after the caller's files, and only when one was established: a
     // file the caller could supply would be a parameter under another name, and an empty snapshot
     // would say "this subject has no roles" where the truth is "nobody asked".
@@ -93,7 +120,7 @@ public class PythonExecuteServiceImpl implements PythonExecuteService {
     if (token != null) secrets.put("ONTOMATO_TK", token);
     if (authority.callerToken() != null) secrets.put("ONTOMATO_CALLER_TK", authority.callerToken());
     Map<String, Object> request = Map.of(
-        "language", "python", "locale", lang == null ? "en" : lang, "files", files, "entry", "program.py", "arguments", List.of(),
+        "language", "python", "locale", lang == null ? "en" : lang, "files", files, "entry", FunctionPackage.ENTRY_PATH, "arguments", List.of(),
         "outputPaths", token == null ? List.of() : List.of("query-status.json"),
         "environment", Map.of("values", values, "secrets", secrets),
         "libraries", List.of(),
@@ -140,8 +167,6 @@ public class PythonExecuteServiceImpl implements PythonExecuteService {
             JSON.parseObject(runtime.output(authority.domainId(), id, "query-status.json"));
         if (Boolean.TRUE.equals(marker.getBoolean("truncated"))) result.setPartialQuery(marker);
       }
-      if (authority.packageInput() != null)
-        result.setPartialQuery(grants.packagePartial(authority.domainId(), id));
       result.setSpendTime(System.currentTimeMillis() - started);
       return result;
     } finally {

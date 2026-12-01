@@ -59,8 +59,7 @@ export interface WorkbenchFixedText {
   unknownError: string;
   /**
    * Sentences hard-coded in the observe pages: the submitted values of welcome page quick questions (WelcomePage.vue; the display uses t keys),
-   * the "cancelled" label, file load failure and large-file truncation notes of artifact details (ArtifactDetail.vue),
-   * and the test batch resume log (TestPage.vue).
+   * and the "cancelled" label, file load failure and large-file truncation notes of artifact details (ArtifactDetail.vue).
    */
   observe: {
     welcomePrompts: {
@@ -72,7 +71,6 @@ export interface WorkbenchFixedText {
     cancelled: string;
     fileLoadFailed: string;
     largeFilePreview: (loadedSize: string) => string;
-    restoredTestBatch: (runId: string) => string;
   };
 }
 

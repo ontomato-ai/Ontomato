@@ -11,6 +11,7 @@ import com.alibaba.fastjson2.JSONObject;
 import com.alibaba.fastjson2.JSONWriter.Feature;
 import io.ontomato.dataengine.bean.action.Action;
 import io.ontomato.dataengine.bean.function.Function;
+import io.ontomato.dataengine.bean.function.FunctionFile;
 import io.ontomato.dataengine.dao.ActionDao;
 import io.ontomato.dataengine.dao.FunctionDao;
 import io.ontomato.dataengine.service.ABCProgramService;
@@ -58,8 +59,7 @@ class ActionFunctionAdmissionTest {
     var function = new Function();
     function.setOperation(operation);
     function.setDomainId("domain-a");
-    function.setCode(null);
-    function.setQueryPackage(JSONObject.of("manifest", JSONObject.of("parameterDefs", new JSONArray())));
+    function.setFiles(List.of(new FunctionFile("main.py", "# ontomato-python:2\nprint('ok')")));
     var action = new Action();
     action.setDomainId("domain-a");
     action.setStatus(Action.STATUS_PUBLISHED);
@@ -74,8 +74,8 @@ class ActionFunctionAdmissionTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {Function.OPERATION_READ, Function.OPERATION_WRITE})
-  void saveRejectsQueryPackagesBeforePersistingOrCheckingPython(String operation) {
+  @ValueSource(strings = {Function.OPERATION_READ, Function.OPERATION_PRODUCT})
+  void saveRejectsNonWriteFunctionsBeforePersisting(String operation) {
     var error = assertThrows(OwnerFieldRefusal.class, () -> service.save(draft(operation), null, null, "en"));
     assertEquals("ACTION_FUNCTION_INVALID", error.code());
     assertTrue(error.getMessage().endsWith(message));
@@ -86,13 +86,13 @@ class ActionFunctionAdmissionTest {
 
   @ParameterizedTest
   @ValueSource(booleans = {false, true})
-  void existingIdIsJudgedByTheSubmittedOperation(boolean packagePresent) {
+  void existingIdIsJudgedByTheSubmittedOperation(boolean filesPresent) {
     var submitted = draft(Function.OPERATION_READ);
-    if (!packagePresent) submitted.getFunction().setQueryPackage(null);
+    if (!filesPresent) submitted.getFunction().setFiles(null);
     submitted.getFunction().setId("function-a");
     var stored = new Function();
     stored.setOperation(Function.OPERATION_WRITE);
-    stored.setCode("# ontomato-python:2\nprint('ok')");
+    stored.setFiles(List.of(new FunctionFile("main.py", "# ontomato-python:2\nprint('ok')")));
     when(functions.queryById("function-a")).thenReturn(stored);
     var error = assertThrows(OwnerFieldRefusal.class, () -> service.save(submitted, null, null, "en"));
     assertEquals("ACTION_FUNCTION_INVALID", error.code());
@@ -103,7 +103,7 @@ class ActionFunctionAdmissionTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {Function.OPERATION_READ, Function.OPERATION_WRITE})
+  @ValueSource(strings = {Function.OPERATION_READ, Function.OPERATION_PRODUCT})
   void formAndExecutionRejectStoredInvalidAssetsWithTheSameMessage(String operation) throws Exception {
     doReturn(action(operation)).when(service).queryById("action-a");
     var formError = assertThrows(OwnerRefusal.class,
@@ -118,7 +118,7 @@ class ActionFunctionAdmissionTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {Function.OPERATION_READ, Function.OPERATION_WRITE})
+  @ValueSource(strings = {Function.OPERATION_READ, Function.OPERATION_PRODUCT})
   void importRejectsInvalidFunctionsBeforeSaving(String operation) throws Exception {
     var action = action(operation);
     action.getFunction().setId("function-a");

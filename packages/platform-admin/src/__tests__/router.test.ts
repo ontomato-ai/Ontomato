@@ -8,15 +8,6 @@ import { platformRoutes } from "@ontomato/platform-shell/routes";
 import { availableGroups, availablePages, type PlatformAccess, type PlatformNavigation } from "../navigation";
 import { formerParentRoutes, ossPlatformPages, pageRoutes, sharedPageRoutes } from "../pages";
 
-/** The enterprise edition's licence page, as it declares it: the landing of a failed licence check. */
-const licence = {
-  path: platformRoutes.license.path,
-  titleKey: "l",
-
-  group: "platform",
-  licenseRecovery: true,
-};
-
 const navigation: PlatformNavigation = {
   groups: [
     { key: "ontology", titleKey: "nav.ontology" },
@@ -28,7 +19,6 @@ const navigation: PlatformNavigation = {
     { path: "/data", titleKey: "d", group: "ontology", ownHeader: true },
     { path: "/permissions", titleKey: "p", group: "platform" },
     ...ossPlatformPages,
-    licence,
   ],
 };
 
@@ -65,7 +55,6 @@ function access(granted: string[], error: string | null = null): PlatformAccess 
     "data-browser": ["/data"],
     "role-management": ["/permissions"],
     "system-monitoring": [ossPlatformPages[0]!.path],
-    "authorization-management": [licence.path],
   };
   const paths = granted.flatMap(value => entries[value as keyof typeof entries] ?? []);
   const state = {
@@ -74,7 +63,7 @@ function access(granted: string[], error: string | null = null): PlatformAccess 
     loads: 0,
     canEnter: (path: string) => paths.includes(path),
     async verifyEntry(path: string) {
-      return error === "HTTP 402" ? "license-required" as const : paths.includes(path) ? "allowed" as const : "denied" as const;
+      return paths.includes(path) ? "allowed" as const : "denied" as const;
     },
     async load() {
       state.loads += 1;
@@ -109,8 +98,6 @@ describe("one navigation filtered by admitted entries", () => {
 
   it("omits pages without admission", () => {
     expect(availablePages(navigation, access([])).map(({ path }) => path)).toEqual([]);
-    // The license landing still opens with no permission at all: it is entered before the codes are read.
-    expect(navigation.pages.find(({ path }) => path === licence.path)?.licenseRecovery).toBe(true);
   });
 });
 
@@ -139,7 +126,6 @@ describe("the service router", () => {
   it("sends an old page address to the page that replaced it", async () => {
     expect(await land("/admin/audit-log", access(["audit-logs"]))).toBe("/settings/records/audit-log");
     expect(await land("/admin/system-monitor", access(["system-monitoring"]))).toBe("/settings/records/system-monitor");
-    expect(await land("/admin/license", access(["authorization-management"]))).toBe("/settings/system-config/authorization");
   });
 
   it("the root lands on the deployment's start page when the account may open it, otherwise on its first page", async () => {
@@ -159,19 +145,13 @@ describe("the service router", () => {
 
   it("lands an account with no page on the root instead of looping", async () => {
     expect(await land("/settings/records/system-monitor", access([]))).toBe("/ontology");
-    expect(await land("/admin", access([], "HTTP 402"))).toBe("/ontology");
+    expect(await land("/admin", access([]))).toBe("/ontology");
     expect(await land("/", access([]))).toBe("/ontology");
-  });
-
-  it("enters the license page even when the permissions cannot be read (they fail while the license is invalid)", async () => {
-    // The page is named, so it opens although the account holds no code at all.
-    expect(await land("/admin/license", access([], "HTTP 402"))).toBe("/settings/system-config/authorization");
-    expect(await land("/admin/license", access(["system-config"]))).toBe("/ontology");
   });
 });
 
 describe("the shared page routes", () => {
-  it("route every settings page this package ships and the former parents' addresses; the licence is an edition's own", () => {
+  it("route every settings page this package ships and the former parents' addresses", () => {
     const paths = (routes: RouteRecordRaw[]) => routes.map((route) => route.path);
     expect(paths(sharedPageRoutes())).toEqual([
       ...ossPlatformPages.map(({ path }) => path),
@@ -179,6 +159,5 @@ describe("the shared page routes", () => {
       platformRoutes.settings.path,
       platformRoutes.records.path,
     ]);
-    expect(paths(sharedPageRoutes())).not.toContain(platformRoutes.license.path);
   });
 });

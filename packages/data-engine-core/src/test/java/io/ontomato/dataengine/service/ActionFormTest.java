@@ -74,12 +74,12 @@ class ActionFormTest {
     JSONObject form = form(objectTarget("a1"));
 
     assertFalse(form.getJSONObject("values").containsKey("status"));
-    JSONObject code = field(form, "/function/code");
-    assertTrue(code.getBooleanValue("readOnly"));
-    assertEquals("Action.publishedIsFrozen", code.getString("readOnlyReason"));
+    JSONObject files = field(form, "/function/files");
+    assertTrue(files.getBooleanValue("readOnly"));
+    assertEquals("Action.publishedIsFrozen", files.getString("readOnlyReason"));
     for (Object item : form.getJSONArray("fields")) {
       JSONObject field = (JSONObject) item;
-      if ("/function/code".equals(field.getString("path"))) continue;
+      if ("/function/files".equals(field.getString("path"))) continue;
       assertFalse(field.getBooleanValue("readOnly"), field.getString("path"));
     }
   }
@@ -116,6 +116,28 @@ class ActionFormTest {
     JSONObject parametersControl = field(form, "/function/parameters").getJSONObject("control");
     assertEquals("object-array", parametersControl.getString("kind"));
     assertEquals("inline", parametersControl.getString("presentation"));
+    JSONArray parameterTypeOptions = field(parametersControl.getJSONArray("itemFields"), "/type")
+        .getJSONObject("control").getJSONArray("options");
+    assertEquals(
+        List.of(
+            Parameter.TYPE_STRING,
+            Parameter.TYPE_NUMBER,
+            Parameter.TYPE_TIME,
+            Parameter.TYPE_STRING_ARRAY,
+            Parameter.TYPE_NUMBER_ARRAY,
+            Parameter.TYPE_TIME_ARRAY,
+            Parameter.TYPE_FILE),
+        parameterTypeOptions.stream().map(opt -> ((JSONObject) opt).getString("value")).toList());
+    assertEquals(
+        List.of(
+            "PanelForm.parameter.type.string",
+            "PanelForm.parameter.type.number",
+            "PanelForm.parameter.type.time",
+            "PanelForm.parameter.type.stringArray",
+            "PanelForm.parameter.type.numberArray",
+            "PanelForm.parameter.type.timeArray",
+            "PanelForm.parameter.type.file"),
+        parameterTypeOptions.stream().map(opt -> ((JSONObject) opt).getString("label")).toList());
   }
 
   @Test
@@ -220,7 +242,7 @@ class ActionFormTest {
     returnDef.setClassNames(List.of("/Order"));
     function.setReturnDef(returnDef);
     function.setLogic("Write the order");
-    function.setCode("# ontomato-python:2\nprint(1)");
+    function.setFiles(List.of(new io.ontomato.dataengine.bean.function.FunctionFile("main.py", "# ontomato-python:2\nprint(1)")));
     Action action = new Action();
     action.setId(id);
     action.setName("Approve order");

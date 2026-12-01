@@ -33,6 +33,7 @@ import io.ontomato.dataengine.bean.metricView.MetricView;
 import io.ontomato.dataengine.config.BusinessConfig;
 import io.ontomato.dataengine.config.DataRagConfig;
 import io.ontomato.dataengine.core.bean.User;
+import io.ontomato.dataengine.core.exception.ServiceException;
 import io.ontomato.dataengine.core.utils.ProductionLoginCipher;
 import io.ontomato.dataengine.dao.ActionDao;
 import io.ontomato.dataengine.dao.FunctionDao;
@@ -175,14 +176,50 @@ public class EnvServiceImpl implements EnvService {
 		if (!productionEnvironmentLoginPolicy.shouldLogin(dataRagConfig.getProductionEnvUser())) {
 			return "";
 		}
+		String user = dataRagConfig.getProductionEnvUser();
+		String pwd = dataRagConfig.getProductionEnvPwd();
+		if (user == null || pwd == null) {
+			throw new ServiceException("Invalid username or password!");
+		}
+		String baseUrl = dataRagConfig.getProductionEnvUrl().trim();
+		if (baseUrl.endsWith("/")) {
+			baseUrl = baseUrl.substring(0, baseUrl.length() - 1);
+		}
 		Map<String, String> headers = new HashMap<String, String>();
 		headers.put("Content-Type", "application/json;charset=utf-8");
-		JSONObject param = new JSONObject();
-		param.put("loginCode", ProductionLoginCipher.encrypt(dataRagConfig.getProductionEnvUser()));
-		param.put("password", ProductionLoginCipher.encrypt(dataRagConfig.getProductionEnvPwd()));
-		String result = HttpRequestUtil.postProductionEnv(dataRagConfig.getProductionEnvUrl() + "/sso/doLogin", headers, param);
+		for (int attempt = 0; attempt < 2; attempt++) {
+			String publicKey = fetchProductionPublicKey(baseUrl);
+			JSONObject param = new JSONObject();
+			param.put("loginCode", ProductionLoginCipher.encrypt(user, publicKey));
+			param.put("password", ProductionLoginCipher.encrypt(pwd, publicKey));
+			String result = HttpRequestUtil.postProductionEnv(baseUrl + "/sso/doLogin", headers, param);
+			JSONObject ret = JSONObject.parseObject(result);
+			if (ret != null && Boolean.FALSE.equals(ret.getBoolean("success"))
+					&& "AUTH_KEY_EXPIRED".equals(ret.getString("data")) && attempt == 0) {
+				continue;
+			}
+			JSONObject data = ret == null ? null : ret.getJSONObject("data");
+			String token = data == null ? null : data.getString("tk");
+			if (token == null || token.isBlank()) {
+				String message = ret == null ? null : ret.getString("message");
+				throw new Exception(message != null && !message.isBlank()
+						? "Production environment login failed: " + message
+						: "Production environment login failed");
+			}
+			return token;
+		}
+		throw new Exception("Production environment login failed after refreshing public key");
+	}
+
+	private String fetchProductionPublicKey(String baseUrl) throws Exception {
+		String result = HttpRequestUtil.getProductionEnv(baseUrl + "/sso/publicKey", Map.of());
 		JSONObject ret = JSONObject.parseObject(result);
-		return ret.getJSONObject("data").getString("tk");
+		JSONObject data = ret == null ? null : ret.getJSONObject("data");
+		String publicKey = data == null ? null : data.getString("publicKey");
+		if (publicKey == null || publicKey.isBlank()) {
+			throw new Exception("Failed to fetch login public key from production environment");
+		}
+		return publicKey;
 	}
 	
 
@@ -411,6 +448,7 @@ public class EnvServiceImpl implements EnvService {
 									vi.put("attrName", attrName);
 									vi.put("path", item.getString("path"));
 									vi.put("text", item.getString("text"));
+									vi.put("name", item.getString("name"));
 									vectorItems.add(vi);
 								}
 							}
@@ -428,11 +466,13 @@ public class EnvServiceImpl implements EnvService {
 					String attrName = (String) vi.get("attrName");
 					String path = (String) vi.get("path");
 					String text = (String) vi.get("text");
+					String name = (String) vi.get("name");
 					VectorResource vr = new VectorResource();
 					vr.setClassName(className);
 					vr.setAttrName(attrName);
 					vr.setObjectId(objectId);
 					vr.setContent(text);
+					vr.setName(VectorResource.normalizeName(name != null ? name : path));
 					try (InputStream fis = Files.newInputStream(tempDir.resolve(path))) {
 						vectorResourceService.saveAndAttach(vr, fis, extractSuffix(path), domainId);
 					}

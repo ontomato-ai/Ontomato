@@ -10,17 +10,23 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.alibaba.fastjson2.JSONObject;
 import io.ontomato.dataengine.bean.metricView.MetricView;
 import io.ontomato.dataengine.bean.workflow.RunContract;
 import io.ontomato.dataengine.bean.workflow.Workflow;
 import io.ontomato.dataengine.service.AdminService;
 import io.ontomato.dataengine.service.MetricViewService;
+import io.ontomato.dataengine.service.WorkflowRunQueries;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
 
 /**
@@ -60,12 +66,15 @@ class WorkflowMetricGeneratorTest {
         .filter(metric -> metric.getWorkflowSource().purpose() == MetricView.WorkflowSource.Purpose.pending)
         .findFirst()
         .orElseThrow();
-    String bundle = pending.getFunction().getQueryPackage().toJSONString();
+    String filesText = com.alibaba.fastjson2.JSON.toJSONString(pending.getFunction().getFiles());
     assertTrue(pending.getBindings().isEmpty());
     assertEquals("w1", pending.getWorkflowSource().workflowId());
     assertEquals(2, pending.getWorkflowSource().version());
     assertEquals(MetricView.WorkflowSource.Purpose.pending, pending.getWorkflowSource().purpose());
-    assertTrue(!bundle.contains("account.id") && !bundle.contains("assignee_id"), bundle);
+    assertTrue(!filesText.contains("account.id") && !filesText.contains("assignee_id"), filesText);
+    assertTrue(io.ontomato.dataengine.service.FunctionPackage.isPureDsl(
+        pending.getFunction().getFiles(), pending.getFunction().getParameters()));
+    assertTrue(io.ontomato.dataengine.service.FunctionPackage.isExplanationReady(pending.getFunction()));
     assertEquals(MetricView.STATUS_PUBLISHED, pending.getStatus());
 
     MetricView detail = saved.getAllValues().stream()
@@ -74,7 +83,35 @@ class WorkflowMetricGeneratorTest {
         .orElseThrow();
     // The by-id query takes the id from the caller and involves no subject value.
     assertTrue(detail.getBindings().isEmpty());
-    assertTrue(detail.getFunction().getQueryPackage().toJSONString().contains("runId"));
+    assertEquals(1, detail.getFunction().getParameters().size());
+    assertEquals("runId", detail.getFunction().getParameters().get(0).getName());
+    assertTrue(com.alibaba.fastjson2.JSON.toJSONString(detail.getFunction().getFiles()).contains("runId"));
+    assertTrue(io.ontomato.dataengine.service.FunctionPackage.isExplanationReady(detail.getFunction()));
+  }
+
+  @Test
+  void detailPythonUsesTheRunIdParameterInItsQuery(@TempDir Path directory) throws Exception {
+    for (var file : WorkflowRunQueries.detailFiles(contract()))
+      Files.writeString(directory.resolve(file.getPath()), file.getContent());
+    Files.writeString(directory.resolve("query_runtime.py"), """
+        parameters = {"runId": "fixture-run-42"}
+
+        def query(dsl):
+            obj = dsl["answer"]["steps"][0]["graph"]["patterns"][0]["objects"][0]
+            return [{"runId": obj["conditions"]["properties"]["value"]}]
+        """);
+    var stdout = directory.resolve("stdout");
+    var stderr = directory.resolve("stderr");
+    var process = new ProcessBuilder("python3", "main.py").directory(directory.toFile())
+        .redirectOutput(stdout.toFile()).redirectError(stderr.toFile()).start();
+    try {
+      assertTrue(process.waitFor(10, TimeUnit.SECONDS), "Workflow detail Python timed out");
+      assertEquals(0, process.exitValue(), Files.readString(stderr));
+      var row = JSONObject.parseObject(Files.readString(stdout)).getJSONArray("answer").getJSONObject(0);
+      assertEquals("fixture-run-42", row.getString("runId"));
+    } finally {
+      if (process.isAlive()) process.destroyForcibly();
+    }
   }
 
   @Test

@@ -12,6 +12,7 @@ import { assistantDescription, assistantName } from "./labels";
 import { effectiveAssistantSkills } from "./skills";
 import { isPageOperatorSkill } from "./page-operator";
 import { requirePanelEntry } from "../product-panels/application-use";
+import { locateViaJava } from "../product-panels/java-panel-reads";
 import { HttpError } from "../../utils/errors";
 
 const AGENTS_APPLICATION = "agents";
@@ -44,8 +45,18 @@ async function readAssistantAgents(
 ) {
   const admitted = await admit(await assistantStore.channelAgents(owner.domainId));
   // Page composers and reads without an application use the agents platform.
-  const applicationId = entryApplication?.applicationId ?? legacyApplicationId ?? AGENTS_APPLICATION;
-  const includePlatformAgents = entryApplication?.includePlatformAgentsInChat !== false;
+  const applicationId = entryApplication?.applicationId ?? legacyApplicationId ?? page?.applicationId ?? AGENTS_APPLICATION;
+  let includePlatformAgents = entryApplication?.includePlatformAgentsInChat !== false;
+  let entry: Awaited<ReturnType<typeof requirePanelEntry>> | undefined;
+  if (page) {
+    // The entry lookup itself is the admission check. The registration facts carry the host application's chat scope;
+    // the public entry resolution deliberately does not expose that internal composition fact.
+    entry = await requirePanelEntry(credentials, { applicationId: page.applicationId, useId: page.entryKey }, owner);
+    const located = await locateViaJava([{ applicationId: page.applicationId, useId: page.entryKey }], credentials);
+    const registration = located.entries[0];
+    if (registration.kind === "error") throw new HttpError(registration.status, registration.error, registration.code);
+    includePlatformAgents = registration.entry.includePlatformAgentsInChat !== false;
+  }
   const definitions = admitted.filter(agent => agent.application_id === applicationId ||
     (includePlatformAgents && agent.application_id === AGENTS_APPLICATION));
   const builder = definitions.find(agent => isAppBuilderKind(agent.kind));
@@ -55,26 +66,31 @@ async function readAssistantAgents(
     ...(isPresetAgentKind(agent.kind) || isOpsDiagnosisKind(agent.kind) || isAppBuilderKind(agent.kind) ? { kind: agent.kind } : {}),
     ...(isAppBuilderKind(agent.kind) && { workspaceBound: true }),
   });
-  if (!page) return assistantAgentListSchema.parse({
+  if (!page || !entry) return assistantAgentListSchema.parse({
     agents: definitions.map(summary),
     ...(builder?.enabled && { presetAgentIds: { "app-builder": builder.id } }),
   });
 
-  // The entry lookup itself is the admission check. Its defaultAgent registration selects the default candidate;
-  // an entry without a registration naturally falls back to regular.
-  const entry = await requirePanelEntry(credentials, { applicationId: page.applicationId, useId: page.entryKey }, owner);
+  // An entry's explicit defaultAgent registration selects the default candidate. Without one the platform regular is
+  // only the fallback for applications that admit platform agents; applications narrowed to their own agents have no
+  // registered default, and their candidates simply speak for themselves.
   const candidates = definitions.filter(agent => agent.enabled && effectiveAssistantSkills(agent).some(isPageOperatorSkill));
   const registration = "defaultAgent" in entry.use ? entry.use.defaultAgent : undefined;
-  const defaultAgent = registration ?? { kind: "preset" as const, agentKind: "regular" };
-  const registered = defaultAgent.kind === "id"
+  const defaultAgent = registration ?? (includePlatformAgents ? { kind: "preset" as const, agentKind: "regular" } : undefined);
+  const registered = defaultAgent?.kind === "id"
     ? admitted.find(agent => agent.id === defaultAgent.id)
-    : admitted.find(agent => agent.kind === defaultAgent.agentKind);
-  if (registered && registered.application_id !== AGENTS_APPLICATION) {
-    throw new HttpError(500, `The entry's default agent belongs to application ${registered.application_id}, not ${AGENTS_APPLICATION}`, "INVALID_DEFAULT_AGENT");
+    : defaultAgent
+      ? admitted.find(agent => agent.kind === defaultAgent.agentKind)
+      : undefined;
+  if (registration && registered && registered.application_id !== applicationId
+    && !(includePlatformAgents && registered.application_id === AGENTS_APPLICATION)) {
+    throw new HttpError(500, `The entry's default agent belongs to application ${registered.application_id}, not ${applicationId}`, "INVALID_DEFAULT_AGENT");
   }
-  const selected = defaultAgent.kind === "id"
+  const selected = defaultAgent?.kind === "id"
     ? candidates.find(agent => agent.id === defaultAgent.id)
-    : candidates.find(agent => agent.kind === defaultAgent.agentKind);
+    : defaultAgent
+      ? candidates.find(agent => agent.kind === defaultAgent.agentKind)
+      : undefined;
 
   const presetAgentIds = Object.fromEntries(candidates
     .filter(agent => isPresetAgentKind(agent.kind))

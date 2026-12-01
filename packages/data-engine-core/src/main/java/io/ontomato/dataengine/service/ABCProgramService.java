@@ -1,11 +1,7 @@
 package io.ontomato.dataengine.service;
 
-import java.io.File;
-import java.util.List;
-
 import com.alibaba.fastjson2.JSONArray;
 import io.ontomato.dataengine.bean.abcHarness.ABCHarnessProgram;
-import io.ontomato.dataengine.bean.abcHarness.ABCHarnessProgramOutKeyRef;
 import io.ontomato.dataengine.bean.function.Function;
 import io.ontomato.dataengine.service.sys.bean.permission.UserDataPermission;
 
@@ -17,14 +13,22 @@ public interface ABCProgramService {
 
     /** Execution facts supplied by the trusted caller, outside business parameters. */
     record ExecutionContext(java.util.UUID executionId, com.alibaba.fastjson2.JSONObject identity,
-            ExecutionTarget target, ActionRuntimeGrant action, String callerToken) {
+            ExecutionTarget target, ActionRuntimeGrant action, String callerToken,
+            java.util.List<ActionExecutionFiles.UploadedFile> uploadedFiles) {
+        public ExecutionContext {
+            uploadedFiles = uploadedFiles == null ? java.util.List.of() : java.util.List.copyOf(uploadedFiles);
+        }
+        public ExecutionContext(java.util.UUID executionId, com.alibaba.fastjson2.JSONObject identity,
+                ExecutionTarget target, ActionRuntimeGrant action, String callerToken) {
+            this(executionId, identity, target, action, callerToken, java.util.List.of());
+        }
         public ExecutionContext(java.util.UUID executionId, com.alibaba.fastjson2.JSONObject identity,
                 ExecutionTarget target, ActionRuntimeGrant action) {
-            this(executionId, identity, target, action, null);
+            this(executionId, identity, target, action, null, java.util.List.of());
         }
         public ExecutionContext(java.util.UUID executionId, com.alibaba.fastjson2.JSONObject identity,
                 ExecutionTarget target) {
-            this(executionId, identity, target, null, null);
+            this(executionId, identity, target, null, null, java.util.List.of());
         }
     }
 
@@ -34,7 +38,4 @@ public interface ABCProgramService {
 	
 	public JSONArray parsePythonReturn(String pythonOutput, String errorMessage) throws Exception;
 
-	public JSONArray dealPythonReturn(String pythonOutput, String errorMessage, List<ABCHarnessProgramOutKeyRef> outKeyRefs, UserDataPermission curUserDataPermission) throws Exception;
-	
-	
 }

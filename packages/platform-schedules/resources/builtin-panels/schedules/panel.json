@@ -277,7 +277,7 @@
             "definitionStatus",
             "version",
             "reviewedBy",
-            "executorId",
+            "executorName",
             "coauthorIds",
             "settings",
             "frequency",

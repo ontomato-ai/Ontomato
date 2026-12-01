@@ -158,4 +158,56 @@ class ParameterFormsTest {
             parameters, object("count", "2"), Map.of("person", 7), List.of("person"), "en");
     assertEquals("/values/person", unfit.errors().get(0).path("field").asText());
   }
+
+  @Test
+  void fileParametersAreInteractiveOnlyAndValidateUploadMetadata() {
+    assertTrue(ParameterForms.supports(Parameter.TYPE_FILE, ParameterForms.Context.INTERACTIVE));
+    assertFalse(ParameterForms.supports(Parameter.TYPE_FILE, ParameterForms.Context.SCHEDULED));
+
+    var parameters = List.of(parameter("attachment", Parameter.TYPE_FILE));
+
+    var valid = ParameterForms.interactive(
+        parameters,
+        object("attachment", "{\"name\":\"invoice.pdf\",\"size\":1024,\"mime\":\"application/pdf\"}"),
+        Map.of(),
+        List.of(),
+        "en");
+    assertEquals(0, valid.errors().size());
+    assertEquals("invoice.pdf", ((Map<?, ?>) valid.values().get("attachment")).get("name"));
+
+    var omitted = ParameterForms.interactive(
+        parameters, object("attachment", ""), Map.of(), List.of(), "en");
+    assertEquals(0, omitted.errors().size());
+    assertTrue(omitted.values().containsKey("attachment"));
+    assertNull(omitted.values().get("attachment"));
+
+    var nullText = ParameterForms.interactive(
+        parameters, object("attachment", "null"), Map.of(), List.of(), "en");
+    assertEquals(0, nullText.errors().size());
+    assertNull(nullText.values().get("attachment"));
+
+    var forgedPath = ParameterForms.interactive(
+        parameters,
+        object("attachment", "{\"name\":\"a.pdf\",\"size\":12,\"path\":\"/etc/passwd\"}"),
+        Map.of(),
+        List.of(),
+        "en");
+    assertEquals(List.of("invalid_object"), forgedPath.errors().findValuesAsText("code"));
+
+    var forgedLegacy = ParameterForms.interactive(
+        parameters,
+        object("attachment", "{\"name\":\"a.pdf\",\"size\":12,\"uploadFilePath\":\"/tmp/a\"}"),
+        Map.of(),
+        List.of(),
+        "en");
+    assertEquals(List.of("invalid_object"), forgedLegacy.errors().findValuesAsText("code"));
+
+    var oversized = ParameterForms.interactive(
+        parameters,
+        object("attachment", "{\"name\":\"big.pdf\",\"size\":" + (ActionExecutionFiles.MAX_FILE_BYTES + 1) + "}"),
+        Map.of(),
+        List.of(),
+        "en");
+    assertEquals(List.of("invalid_object"), oversized.errors().findValuesAsText("code"));
+  }
 }

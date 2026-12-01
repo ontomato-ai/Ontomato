@@ -192,6 +192,43 @@ class JacksonAgentBoundaryTest {
   }
 
   @Test
+  void httpDatasetSettlementReusesParameterlessMetric() throws Exception {
+    var authorization = mock(QueryAccessService.class);
+    var user = new QueryAccessService.GrantUser("reader", "domain-a");
+    var access = new QueryAccessService.Access(user, null, null, null, null);
+    when(authorization.access(any())).thenReturn(access);
+    var metrics = mock(MetricViewService.class);
+    var ontology = mock(OntologyQueryService.class);
+    var generation = mock(OntologyGenerationService.class);
+    var metric = boundaryMetric();
+    metric.getFunction().setParameters(null);
+    when(ontology.metric(eq("metric-1"), eq("revision-1"), any())).thenReturn(metric);
+    when(generation.executionAccess("domain-a")).thenReturn(access);
+    when(metrics.appendBinding(eq("metric-1"), any(), eq("domain-a"))).thenReturn(metric);
+    var settlement = new MetricSettlementService(metrics, ontology, generation,
+        new SubjectValueResolver(mock(SubjectAttributeLookup.class)));
+    var sessions = mock(BackendSessionEntrance.class);
+    when(sessions.beginNewSession(any())).thenReturn("settlement-session");
+    var controller = new MetricSettlementController(mock(WorkbenchServiceAuthentication.class),
+        authorization, settlement, sessions);
+    var mvc = MockMvcBuilders.standaloneSetup(controller)
+        .setControllerAdvice(new OntologyAgentErrors((language, key) -> key))
+        .setMessageConverters(new MappingJackson2HttpMessageConverter()).build();
+    var response = mvc.perform(post("/ontology/ai/metrics/settle-from-dataset")
+        .contentType(MediaType.APPLICATION_JSON).content("""
+            {"question":"Regional sales in 2026","recipe":{"kind":"metric","metricId":"metric-1",
+              "revision":"revision-1","parameters":{}}}
+            """))
+        .andExpect(status().isOk()).andReturn().getResponse();
+    var result = JSON.parseObject(response.getContentAsString());
+    assertEquals("metric-1", result.getString("metricId"));
+    var binding = org.mockito.ArgumentCaptor.forClass(MetricViewBinding.class);
+    verify(metrics).appendBinding(eq("metric-1"), binding.capture(), eq("domain-a"));
+    assertTrue(binding.getValue().getParameters().isEmpty());
+    verify(sessions).endSession("settlement-session");
+  }
+
+  @Test
   void httpMetricParameterTextsAreParsedAfterJacksonBinding() throws Exception {
     var authorization = mock(QueryAccessService.class);
     var user = new QueryAccessService.GrantUser("reader", "domain-a");
@@ -362,7 +399,7 @@ class JacksonAgentBoundaryTest {
   void httpObjectsAndArraysReachFunctionAdmissionWithoutCoercingStrings() throws Exception {
     var input = new MockHttpInputMessage("""
         {"function":{"name":"Update name","operation":"OPERATION_WRITE",
-          "code":"# ontomato-python:2\\nprint('ok')",
+          "files":[{"path":"main.py","content":"# ontomato-python:2\\nprint('ok')"}],
           "parameters":[{"name":"id","type":"TYPE_STRING","value":"e2e-1"}]}}
         """.getBytes(StandardCharsets.UTF_8));
     input.getHeaders().setContentType(MediaType.APPLICATION_JSON);
@@ -400,21 +437,16 @@ class JacksonAgentBoundaryTest {
     var controller = new WriteFunctionOperationController();
     var writes = mock(WriteFunctionOperationService.class);
     var rules = mock(JSONRuleDao.class);
-    var queries = mock(OntologyQueryService.class);
     ReflectionTestUtils.setField(controller, "writeFunctionOperationService", writes);
     ReflectionTestUtils.setField(controller, "jsonRuleDao", rules);
-    ReflectionTestUtils.setField(controller, "queries", queries);
     ReflectionTestUtils.setField(controller, "request", new MockHttpServletRequest());
-    ReflectionTestUtils.setField(controller, "accessService", mock(QueryAccessService.class));
     when(rules.query("domain-a")).thenReturn(Map.of("classDef", List.of(Map.of(
         "className", "person", "attrs", List.of(Map.of("name", "id"), Map.of("name", "name"))))));
-    when(queries.execute(any(), any())).thenReturn(Map.of("data", List.of()));
     var mvc = MockMvcBuilders.standaloneSetup(controller).build();
     Map<String, String> bodies = Map.of(
         "insert", "{\"className\":\"person\",\"objs\":[{\"id\":\"e2e-1\",\"name\":\"Before\"}]}",
         "update", "{\"className\":\"person\",\"setValues\":{\"name\":\"After\"},\"where\":{\"operator\":\"logic\",\"and\":[{\"field\":\"id\",\"operator\":\"in\",\"value\":[\"e2e-1\"]}]}}",
-        "delete", "{\"className\":\"person\",\"where\":{\"field\":\"id\",\"operator\":\"=\",\"value\":\"e2e-1\"}}",
-        "query", "{\"dsl\":{\"answer\":{\"steps\":[]}}}");
+        "delete", "{\"className\":\"person\",\"where\":{\"field\":\"id\",\"operator\":\"=\",\"value\":\"e2e-1\"}}");
     for (var entry : bodies.entrySet()) {
       var response = mvc.perform(post("/writeFunctionOperation/" + entry.getKey())
           .requestAttr(QueryGrantService.ATTRIBUTE, JSONObject.of("domainId", "domain-a", "sandboxId", "sandbox-a"))
@@ -426,7 +458,6 @@ class JacksonAgentBoundaryTest {
     verify(writes).insert(eq("person"), any(), eq("sandbox-a"), eq("domain-a"));
     verify(writes).update(eq("person"), any(), any(), eq("sandbox-a"), eq("domain-a"));
     verify(writes).delete(eq("person"), any(), eq("sandbox-a"), eq("domain-a"));
-    verify(queries).execute(any(JSONObject.class), isNull());
   }
 
 }

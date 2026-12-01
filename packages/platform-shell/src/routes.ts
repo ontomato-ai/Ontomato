@@ -102,7 +102,6 @@ export const platformRoutes = {
   publishedMcp: { name: "PublishedMcpServices", path: "/settings/mcp-services" },
   general: { name: "GeneralSettings", path: "/settings/system-config/general" },
   adapters: { name: "DataAdapters", path: "/settings/system-config/data-adapters" },
-  license: { name: "Authorization", path: "/settings/system-config/authorization" },
   records: { name: "Records", path: "/settings/records" },
   audit: { name: "AuditLog", path: "/settings/records/audit-log" },
   monitor: { name: "SystemMonitor", path: "/settings/records/system-monitor" },

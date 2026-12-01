@@ -98,6 +98,7 @@ class QueryRuntimeBoundaryTest {
         new OntologyQueryService(
             admin, dsl, mock(MetricViewService.class), mock(KnowledgeDao.class));
     org.springframework.test.util.ReflectionTestUtils.setField(ontology, "grants", grants);
+    org.springframework.test.util.ReflectionTestUtils.setField(ontology, "executedQueries", new ExecutedQueryTracker());
     when(dsl.executeV1(any(), any(), any()))
         .thenReturn(Map.of("data", List.of(Map.of("answer", List.of()))));
     var controller =
@@ -464,7 +465,7 @@ class QueryRuntimeBoundaryTest {
   @Test void selectedExecutorGrantRestoresItsCurrentSharedKeyAndNeverFallsBack() throws Exception {
     var execution = executions;
     when(lookup.getDataPermission("V","domain-a")).thenReturn(permission);
-    var token=grants.issue("V","domain-a","user-read","selected-run",System.currentTimeMillis()+60000,java.util.List.of("/sales"),null,
+    var token=grants.issue("V","domain-a","retrieval-exploration","selected-run",System.currentTimeMillis()+60000,java.util.List.of("/sales"),null,
       JSONObject.of("executionUserId","V","initiatorUserId","U"));
     var claims=grants.verifyRequest(token, "selected-run", "GET", "/ontology/query/overview");
     assertEquals("V",claims.getString("userId"));assertEquals("U",claims.getString("initiatorUserId"));

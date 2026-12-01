@@ -51,6 +51,7 @@ export {
 export type { PageSkillContext } from "@ontomato/contracts/page-context";
 export type { AgentArtifactTarget, AgentHostAgent, AgentRunComplete } from "@ontomato/contracts/agent-host";
 export type {
+  ArtifactActionsSlotScope,
   ArtifactLinkSlotScope,
   ArtifactPresentation,
   ArtifactRendererOverride,

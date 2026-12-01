@@ -43,7 +43,10 @@ it("presents resolved application fields and passes through the owner's attentio
     task: { ...app, targetName: "Warehouse assistant" },
     attention: { isRunning: false, needsIntervention: true, attentionGroup: "issues" },
   }], { applications: [namedApp], missingIds: [] });
-  expect(row.fields).toMatchObject({ targetName: "Warehouse assistant", targetIcon: "bot", targetId: "agents", attentionGroup: "issues" });
+  expect(row.fields).toMatchObject({
+    targetName: "Warehouse assistant", targetIcon: "bot", targetId: "agents", attentionGroup: "issues", executorName: "成员甲",
+  });
+  expect(row.fieldLabels?.executorName).toBe("platformSchedules.panelFields.executorId");
   expect(row.outputs).toMatchObject({ definitionStatus: "PUBLISHED", targetKind: "application", needsIntervention: true });
 });
 

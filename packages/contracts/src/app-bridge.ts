@@ -21,5 +21,5 @@ export type AppBridgeRequest=z.infer<typeof appBridgeRequestSchema>;
 export interface AppBridgeResponse {channel:typeof APP_BRIDGE_CHANNEL;id:string;result?:unknown;error?:string}
 export const appBridgeHttpSchema=z.object({path:z.string().max(4000),service:z.string(),method:z.enum(['GET','POST','PUT','DELETE']),headers:z.array(z.tuple([z.string(),z.string()])),body:z.unknown()}).strict();
 export const appBridgePathSchema=z.string().max(2000);
-export const appBridgeAuthStatusSchema=z.union([z.literal(401),z.literal(402)]);
+export const appBridgeAuthStatusSchema=z.literal(401);
 export const appBridgeInvalidationSchema=z.object({actionId:z.string(),objectTypes:z.array(z.string())}).strict();

@@ -26,7 +26,7 @@ import {
   APPLICATION_OPEN_PATH, APPLICATION_REGISTRANT_HEADER, applicationEntryResolutionQuerySchema,
   applicationIconValidationRequestSchema, applicationPanelReferencesRequestSchema,
   chartProjectionLookupResponseSchema, chartProjectionTemplateSchema, METRIC_CHART_COMPONENT,
-  isApplicationPanelUse,
+  isApplicationPanelUse, isFrameConversationEntry, PLATFORM_CONVERSATION_PANEL_ID,
   PROJECTION_REUSE_PANEL_HEADER,
   productCurrentIdParamsSchema, productPanelGetQuerySchema, productPanelReadQuerySchema,
   type ProductPanel, type ProductPanelResponse, type ProductProjection, type ProductPanelReadQuery,
@@ -177,12 +177,13 @@ productPanelsRouter.get("/:id", wrap(async (req, res) => {
     "source" in query && query.source === "registered" ? readRegisteredPanelEntry(credentials, query, owner) : undefined,
   ]);
   const use = placement?.use;
-  if (use && (!isApplicationPanelUse(use) || use.panelId !== id))
+  const frameConversation = use && isFrameConversationEntry(use) && id === PLATFORM_CONVERSATION_PANEL_ID;
+  if (use && !frameConversation && (!isApplicationPanelUse(use) || use.panelId !== id))
     throw new HttpError(404, "This entry does not use the requested panel", "PANEL_ENTRY_UNAVAILABLE");
   const needsAssets = "source" in query && scanPanelContentAssetReferences(panel.content).all.length > 0;
   const [projections, domainComponents, applicationAssets] = await Promise.all([
     query.includeProjections === "1"
-      ? readBundledPanelProjections(owner, credentials, bundledPanelProjectionIds(panel, use?.inputs)) : undefined,
+      ? readBundledPanelProjections(owner, credentials, bundledPanelProjectionIds(panel, use && isApplicationPanelUse(use) ? use.inputs : undefined)) : undefined,
     panel.manifest?.components ? readPanelDomainComponents({ domainId: panel.domainId, credentials }, panel.manifest.components) : undefined,
     needsAssets ? applicationAssetsStore.listManifest(owner.domainId, query.applicationId) : undefined,
   ]);
@@ -310,7 +311,7 @@ panelOperationsRouter.post("/panel-operations/read", wrap(async (req, res) => {
 
 // The owner's own limit is checked after the operation is known; this only bounds what is read into memory.
 const pickedFile = multer({
-  storage: multer.memoryStorage(), defParamCharset: "utf8", limits: { fileSize: PANEL_UPLOAD_MAX_BYTES, files: 1, fields: 1 },
+  storage: multer.memoryStorage(), defParamCharset: "utf8", limits: { fileSize: PANEL_UPLOAD_MAX_BYTES, files: 1, fields: 3 },
 }).single("file");
 const readPickedFile: RequestHandler = (req, res, next) => pickedFile(req, res, error => {
   if (error instanceof multer.MulterError)
@@ -325,9 +326,24 @@ panelOperationsRouter.post(PANEL_UPLOADS_PATH, readPickedFile, wrap(async (req, 
   let operation: unknown;
   try { operation = JSON.parse(String(req.body?.operation)); }
   catch { throw new HttpError(400, "The operation field must be JSON", "INVALID_REQUEST"); }
-  const request = panelUploadRequestSchema.parse({ operation });
+  let target: unknown;
+  if (req.body?.target !== undefined && String(req.body.target).length > 0) {
+    try { target = JSON.parse(String(req.body.target)); }
+    catch { throw new HttpError(400, "The target field must be JSON", "INVALID_REQUEST"); }
+  }
+  const input = req.body?.input !== undefined && String(req.body.input).length > 0
+    ? String(req.body.input)
+    : undefined;
+  const request = panelUploadRequestSchema.parse({
+    operation,
+    ...(input !== undefined && { input }),
+    ...(target !== undefined && { target }),
+  });
   const picked = req.file && { name: req.file.originalname, bytes: req.file.buffer };
-  res.json(panelUploadReceiptSchema.parse(await stagePanelUpload(owner, credentials, request.operation, picked)));
+  res.json(panelUploadReceiptSchema.parse(await stagePanelUpload(owner, credentials, request.operation, picked, {
+    input: request.input,
+    target: request.target,
+  })));
 }));
 panelOperationsRouter.post("/panel-operations/inspect-impact", wrap(async (req, res) => {
   const { owner, credentials } = context(req);

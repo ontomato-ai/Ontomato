@@ -17,7 +17,7 @@ or cross-domain access returns 404. The ontology host retains its own principal.
 ```ts
 type ExecuteCode = {
   language: "python"; locale?: string; // defaults to en
-  files: {path:string; content:string}[];
+  files: {path:string; content:string; encoding?:"utf8"|"base64"}[]; // entry must be utf8 text
   entry: string; arguments: string[]; outputPaths: string[];
   libraries: {skill: SkillRef; digest:string; path:string}[];
   environment: {values:Record<string,string>; secrets:Record<string,string>};
@@ -97,16 +97,18 @@ every request; possession of helper source is not authority.
 ```python
 # ontomato-python:2
 import json
-from query_runtime import execute_dsl, parameters
-rows = execute_dsl({"problem": "...", "answer": {"steps": []}})
+from pathlib import Path
+from query_runtime import query, parameters
+dsl = json.loads(Path("query.json").read_text(encoding="utf-8"))
+rows = query(dsl)
 print(json.dumps({"answer": rows}, ensure_ascii=False))
 ```
 
-New read programs follow [query packages](query-package.md): Java submits the full
-files[] input and issues a package-read credential bound to its frozen package.
-`execute_dsl_file(path, parameter_values=None)` references only declared query files;
-Java resolves the original bytes and binds only declared values. Raw execute_dsl
-remains for persisted legacy programs and write-specific paths, not new read packages.
+[Function files](function-package.md) are mounted together and Java starts
+`main.py`. The helper's `query(dsl)` takes one nonempty DSL object and returns
+the rows from the single result table. It queries `POST /ontology/query/execute-dsl`
+using the current execution credential. Read Functions receive query and
+distinct-value permissions with delegation disabled.
 
 Final execution starts with a fresh query-status marker and authorized queries;
 it does not inherit exploration outputs/completeness. Preserve zero-row partial

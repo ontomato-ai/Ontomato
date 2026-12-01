@@ -41,7 +41,7 @@ final class ActionDefinitionProjector {
           Map.entry("TYPE_TIME_ARRAY", "ARRAY<TIMESTAMP>"),
           Map.entry("TYPE_ONTOOBJ", "OBJECT_REFERENCE"),
           Map.entry("TYPE_DATASET", "OBJECT_SET"),
-          Map.entry("TYPE_VECTOR", "FILE"));
+          Map.entry(Parameter.TYPE_FILE, "FILE"));
 
   private ActionDefinitionProjector() {}
 
@@ -116,8 +116,7 @@ final class ActionDefinitionProjector {
     }
     return JSONObject.of(
         "isVoid", returnDef.getIsVoid(),
-        "classNames", returnDef.getClassNames(),
-        "outKeyRefs", returnDef.getOutKeyRefs());
+        "classNames", returnDef.getClassNames());
   }
 
   private static void walk(JSONArray segments, List<JSONObject> effects, List<JSONObject> reads) {

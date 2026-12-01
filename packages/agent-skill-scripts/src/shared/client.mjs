@@ -152,6 +152,8 @@ function explainActionError(message) {
   if (/not published|Action\.notPublished/i.test(text)) return "This action is not published.";
   if (/frozen|publishedIsFrozen/i.test(text))
     return "A published action is frozen. Create a new action instead of editing this one.";
+  if (/AGENT_UPLOAD_UNSUPPORTED|requires file upload|file upload/i.test(text))
+    return "This action requires a file upload and cannot be invoked directly by an agent; ask the user to run it from an application panel.";
   return text;
 }
 
@@ -237,7 +239,14 @@ async function pending(ontology, args, headers) {
 /** List standalone Actions from the owner's current policy decision. */
 async function listActions(ontology, headers) {
   const response = await json(`${ontology}/action/queryList`, headers, { purpose: "execute" });
-  const actions = response.data.map(({ id, name, status, target }) => ({ actionId: id, name, status, target }));
+  const actions = response.data.map(({ id, name, status, target, agentAvailable, agentUnavailableReason }) => ({
+    actionId: id,
+    name,
+    status,
+    target,
+    ...(agentAvailable !== undefined ? { agentAvailable } : {}),
+    ...(agentUnavailableReason ? { agentUnavailableReason } : {}),
+  }));
   console.log(JSON.stringify({ count: actions.length, actions }, null, 2));
 }
 

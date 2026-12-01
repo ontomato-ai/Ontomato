@@ -1,0 +1,11 @@
+{
+  "panels": [
+    {
+      "id": "builtin-product-ops-test-run",
+      "input": {
+        "name": "Test execution",
+        "description": "Configure and run automated case-set or temporary diagnosis tests, monitor live progress, and inspect streaming terminal output."
+      }
+    }
+  ]
+}

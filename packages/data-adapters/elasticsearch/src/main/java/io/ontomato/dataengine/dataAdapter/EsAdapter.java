@@ -614,8 +614,7 @@ public class EsAdapter extends SandboxDataAdapter {
 
 	@Override
 	public Map<String, Object> query(JSONObject dsl, String sandboxId, String domainId, VectorResourceDao vectorResourceDao,
-			DataRagConfig dataRagConfig) throws Exception {
-		UserDataPermission userDataPermission = new UserDataPermission();
+			DataRagConfig dataRagConfig, UserDataPermission permission) throws Exception {
 		JSONArray dsls = new JSONArray();
 		dsls.add(dsl);
 		@SuppressWarnings("unchecked")
@@ -626,16 +625,17 @@ public class EsAdapter extends SandboxDataAdapter {
 		DslExecutionResult result;
 		if (sandboxId != null && !sandboxId.trim().isEmpty()) {
 			classDefs = sandboxClasses(classDefs);
+			var sandboxPermission = sandboxRows(sandboxId, classDefs, permission);
 			jsonRule.put("classDef", classDefs);
 			for (Map<String, Object> classDef : classDefs) {
 				classDef.put("className", sandboxClassName(sandboxId, (String) classDef.get("className")));
 			}
 			String sandboxDsl = rewriteSandboxDsl(dslStr, sandboxId);
 			result = HttpRequestUtil.executeDsl(dataRagConfig, this, sandboxDsl, null, true, jsonRule, vectorResourceDao,
-					userDataPermission, DslExecutionMode.OPTIMIZED, domainId)[1];
+					sandboxPermission, DslExecutionMode.OPTIMIZED, domainId)[1];
 		} else {
 			result = HttpRequestUtil.executeDsl(dataRagConfig, this, dslStr, null, true, jsonRule, vectorResourceDao,
-					userDataPermission, DslExecutionMode.OPTIMIZED, domainId)[1];
+					permission, DslExecutionMode.OPTIMIZED, domainId)[1];
 		}
 		dataMap.putAll(result.data());
 		if (result.failed()) {

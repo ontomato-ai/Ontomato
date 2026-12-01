@@ -133,15 +133,15 @@ async function generateMetricView(api, args) {
   if (args.length !== 1) die("Usage: metric-view generate [--save] <definition JSON or @file>");
   const definition = JSON.parse(readInput(args[0]));
   const accepted = await withAuthoring(api, "metric-view", async author => {
-    const { queryPackage, returnDef } = definition.function;
+    const { files, parameters = [], returnDef } = definition.function;
     const columnLabels = returnDef?.columnLabels;
-    await runAuthorTest(author, { queryPackage, columnLabels });
+    await runAuthorTest(author, { files, parameters, columnLabels });
     for (const binding of definition.bindings ?? []) {
-      const bound = structuredClone(queryPackage);
-      for (const parameter of bound.manifest.parameterDefs) {
-        parameter.value = binding.parameters[parameter.name];
-      }
-      await runAuthorTest(author, { queryPackage: bound, columnLabels });
+      await runAuthorTest(author, {
+        files,
+        parameters: parameters.map(parameter => ({ ...parameter, value: binding.parameters[parameter.name] })),
+        columnLabels,
+      });
     }
     return (await author("adopt", { definition })).definition;
   });

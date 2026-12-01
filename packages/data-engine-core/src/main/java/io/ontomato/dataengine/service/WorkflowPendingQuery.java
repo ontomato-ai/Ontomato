@@ -23,24 +23,24 @@ public class WorkflowPendingQuery {
         this.ontology = ontology;
     }
 
-    public QueryPackageExecution.Result execute(String id, MetricView metric, JSONObject values,
-                                                QueryAccessService.Access access, String lang) throws Exception {
+    public FunctionPackageExecution.Result execute(String id, MetricView metric, JSONObject values,
+                                                   QueryAccessService.Access access, String lang) throws Exception {
         var source = metric.getWorkflowSource();
         var domain = access.user().getDomainId();
-        var bundle = metric.getFunction().getQueryPackage();
+        var files = metric.getFunction().getFiles();
         var revision = workflows.pendingRevision(domain, source.workflowId(), source.version());
         // Even a stale source must never dispatch a re-authored function or an independent read package.
         if (revision == null) throw new IllegalStateException("Workflow revision is no longer active; retrieve the published pending query again");
         RunContract contract = revision.contract();
-        if (!WorkflowRunQueries.pendingPackage(contract).equals(bundle))
+        if (files == null || !WorkflowRunQueries.pendingFiles(contract).equals(FunctionPackage.normalize(files)))
             throw new IllegalStateException("Pending query definition differs from its frozen workflow projection");
         if (revision.sharedClass() && contract.getWorkflowRefField() == null)
             throw new IllegalStateException("Shared run class " + contract.getClassName() + " requires runContract.workflowRefField containing the workflow ID");
         var steps = grants.stepAdmissions(access.user().getId(), domain, source.workflowId(), source.version());
         WorkflowStep.requireDistinctNames(revision.steps());
         var predicate = pendingPredicate(contract, source.workflowId(), revision.steps(), steps);
-        return QueryPackageExecution.execute(id, bundle, values, QueryPackage.labels(metric.getFunction().getReturnDef().getSourceAnalysis()),
-                access, lang, 1, ontology, null, predicate);
+        return FunctionPackageExecution.executeSaved(id, metric.getFunction(), values,
+                access, lang, 1, ontology, null, predicate, null);
     }
 
     /**

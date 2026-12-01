@@ -8,6 +8,7 @@ import { runtimeJsonObjectSchema } from "@ontomato/contracts/agent-runtime-value
 import { config } from "../../config/application";
 import { environment } from "../../config/environment";
 import { backendPost, buildBackendHeaders, BackendResponseError, AuthFailedError } from "../../utils/backend-client";
+import { tForLocale } from "../../i18n";
 import { HttpError } from "../../utils/errors";
 import type { AssistantCredentials } from "../../platform/agent-runtime/runtime";
 
@@ -45,7 +46,7 @@ export class DashboardMetricClient {
       if (error instanceof BackendResponseError || error instanceof AuthFailedError) {
         const code = error.status === 409 ? "METRIC_SPEC_CHANGED"
           : error.status === 404 ? "METRIC_UNAVAILABLE" : error.code;
-        throw new HttpError(error.status, error.message, code);
+        throw new HttpError(error.status, code === "CREATE_FORBIDDEN" ? tForLocale(this.credentials.locale, "dashboard.createDataForbidden") : error.message, code);
       }
       throw error;
     }

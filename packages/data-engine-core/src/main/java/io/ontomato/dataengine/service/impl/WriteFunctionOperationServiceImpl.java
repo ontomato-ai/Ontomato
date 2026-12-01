@@ -1,5 +1,6 @@
 package io.ontomato.dataengine.service.impl;
 
+import io.ontomato.dataengine.service.sys.bean.permission.UserDataPermission;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -264,10 +265,10 @@ public class WriteFunctionOperationServiceImpl implements WriteFunctionOperation
 	}
 
 	@Override
-	public Map<String, Object> query(JSONObject dsl, String sandboxId, String domainId) throws Exception {
+	public Map<String, Object> query(JSONObject dsl, String sandboxId, String domainId, UserDataPermission permission) throws Exception {
 		Map<String, Object> jsonRule = jsonRuleDao.query(domainId);
 		DataAdapter adapter = getDataAdapter(domainId, jsonRule, sandboxId);
-		return adapter.query(dsl, sandboxId, domainId, vectorResourceDao, dataRagConfig);
+		return adapter.query(dsl, sandboxId, domainId, vectorResourceDao, dataRagConfig, permission);
 	}
 	
 	private boolean inSandbox(String sandboxId) {
@@ -294,11 +295,11 @@ public class WriteFunctionOperationServiceImpl implements WriteFunctionOperation
 	}
 	
 	@Override
-	public void appendVector(String className, String attrName, String objectId, String content, InputStream is, String suffix, String sandboxId, String domainId) throws Exception {
-        appendVectorAndReturn(className,attrName,objectId,content,is,suffix,sandboxId,domainId);
+	public void appendVector(String className, String attrName, String objectId, String content, InputStream is, String suffix, String fileName, String sandboxId, String domainId) throws Exception {
+        appendVectorAndReturn(className,attrName,objectId,content,is,suffix,fileName,sandboxId,domainId);
     }
     @Override
-    public VectorResource appendVectorAndReturn(String className,String attrName,String objectId,String content,InputStream is,String suffix,String sandboxId,String domainId) throws Exception {
+    public VectorResource appendVectorAndReturn(String className,String attrName,String objectId,String content,InputStream is,String suffix,String fileName,String sandboxId,String domainId) throws Exception {
 
 		Map<String, Object> classDef = getClassDefByClassName(className, domainId);
 		if (classDef == null) {
@@ -315,6 +316,7 @@ public class WriteFunctionOperationServiceImpl implements WriteFunctionOperation
 		resource.setAttrName(attrName);
 		resource.setObjectId(prefixObjectId);
 		resource.setContent(content);
+		resource.setName(VectorResource.normalizeName(fileName));
 		VectorResource saved = sandbox
 			? vectorResourceDao.insert(resource, is, suffix, domainId, null, adapter.sandboxVectorTable(prefixClassName, attrName))
 			: vectorResourceDao.insert(resource, is, suffix, domainId);
@@ -336,6 +338,10 @@ public class WriteFunctionOperationServiceImpl implements WriteFunctionOperation
 			JSONObject newItem = new JSONObject();
 			newItem.put("path", saved.getPath());
 			newItem.put("text", content);
+			String originalName = VectorResource.normalizeName(saved.getName());
+			if (originalName != null) {
+				newItem.put("name", originalName);
+			}
 			updated.add(newItem);
 		}
 		writeVectorAttr(adapter, classDef, attrName, objectId, sandboxId, updated);

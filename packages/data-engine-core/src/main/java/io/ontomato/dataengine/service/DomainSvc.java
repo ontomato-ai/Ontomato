@@ -9,7 +9,7 @@ public interface DomainSvc {
     /**
      * Create a domain (atomic: domain + admin user + admin role + position + permission)
      */
-    SysDomain create(String domainName, String domainDesc, String adminLoginCode);
+    SysDomain create(String domainName, String domainDesc, String adminLoginCode, String adminPassword);
 
     /**
      * superAdmin views all domains

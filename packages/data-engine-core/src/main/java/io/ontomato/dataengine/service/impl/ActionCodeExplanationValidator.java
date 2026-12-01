@@ -1,8 +1,7 @@
 package io.ontomato.dataengine.service.impl;
 
 import io.ontomato.dataengine.bean.action.Action;
-import io.ontomato.dataengine.util.CodeHashUtil;
-import java.util.Objects;
+import io.ontomato.dataengine.service.FunctionPackage;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -13,20 +12,16 @@ import com.alibaba.fastjson2.JSONObject;
 import io.ontomato.dataengine.bean.action.BusinessMeaning;
 
 /**
- * Shape validation for the code explainer's output. The LLM's output enters the system here: if any single part is invalid, the whole explanation is discarded (treated as an explanation failure,
- * the action's code segments and business meaning are empty), so the explanation stored in the database is always valid, and the frontend and other consumers can trust it directly.
- * The rules correspond to the definition in the prompt action_code_explainer.md.
+ * Shape validation for the code explainer's output. Delegates readiness checks to {@link FunctionPackage}.
  */
 public final class ActionCodeExplanationValidator {
 
     public static boolean ready(Action action) {
-        return action.getFunction() != null && action.getCodeSegments() != null && !action.getCodeSegments().isEmpty()
-            && Objects.equals(CodeHashUtil.sha256(action.getFunction().getCode()), action.getCodeHash())
-            && Integer.valueOf(Action.EXPLANATION_VERSION).equals(action.getExplanationVersion());
+        return action != null && FunctionPackage.isExplanationReady(action.getFunction());
     }
 
     static void requireReady(Action action) {
-        if (!ready(action)) throw new IllegalArgumentException("Action.codeSegments/codeHash/explanationVersion: expected an explanation matching the current code and explanation version; run action re-explain before publishing");
+        if (!ready(action)) throw new IllegalArgumentException("Action.codeSegments/codeHash/explanationVersion: expected an explanation matching the current files and explanation version; run re-explain before publishing");
         segments(JSONObject.of("segs", action.getCodeSegments()));
     }
 
@@ -35,7 +30,7 @@ public final class ActionCodeExplanationValidator {
 			"COMPUTE", "EXTERNAL_CALL", "BRANCH", "LOOP", "TRY_CATCH", "ERROR_HANDLING",
 			"CUSTOM");
 
-	private static final List<String> TEXT_DETAILS = List.of("narrative", "class", "relation", "sourceClass",
+	private static final List<String> TEXT_DETAILS = List.of("file", "narrative", "class", "relation", "sourceClass",
 			"sourceObjectIdFrom", "targetClass", "targetObjectIdFrom", "attrName", "objectIdFrom", "fileIdFrom",
 			"textFrom");
 
