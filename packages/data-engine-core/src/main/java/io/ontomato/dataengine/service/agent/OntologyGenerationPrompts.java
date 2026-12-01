@@ -252,7 +252,8 @@ public class OntologyGenerationPrompts {
         set "use": "aggregate" on the emitted column's sources rather than copying "detail" from executedQueries.
         For row counts such as len(rows), trace only to the counted entity's identifier/primary key (or the specific
         column counted) with "use": "aggregate", not every queried column.
-        Only use "aggregate" when multiple rows are collapsed into a summary value. When the output is per-row
+        Only use "aggregate" for a statistic computed across multiple rows—picking one record's raw value from
+        multiple rows (first, indexed, or any sample element) remains "detail". When the output is per-row
         (each output row corresponds to an individual record), any detail field used to compute, compare, or
         rank that row remains "detail"—even if the formula subtracts, divides by, or compares against a
         summary/aggregate (such as value minus mean, per-row share of total, deviation from group mean, or
@@ -275,8 +276,9 @@ public class OntologyGenerationPrompts {
         main.py aggregates across rows (such as count/len(rows), sum, average, min, max, ratio, median, or distribution),
         set "use": "aggregate" on the emitted column's sources rather than copying "detail" from staticQueries. For row
         counts such as len(rows), trace only to the counted entity's identifier/primary key (or the specific column
-        counted) with "use": "aggregate", not every queried column. Only use "aggregate" when multiple rows are
-        collapsed into a summary value. When the output is per-row (each output row corresponds to an individual
+        counted) with "use": "aggregate", not every queried column. Only use "aggregate" for a statistic computed
+        across multiple rows—picking one record's raw value from multiple rows (first, indexed, or any sample
+        element) remains "detail". When the output is per-row (each output row corresponds to an individual
         record), any detail field used to compute, compare, or rank that row remains "detail"—even if the formula
         subtracts, divides by, or compares against a summary/aggregate (such as value minus mean, per-row share of
         total, deviation from group mean, or per-row rank). Write transform in the requested language: %s.
