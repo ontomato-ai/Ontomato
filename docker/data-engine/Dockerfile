@@ -40,16 +40,18 @@ reactor="/src/${REACTOR_DIR}"
 test -f "${reactor}/pom.xml"
 test -x /src/ontomato/mvnw
 mkdir -p /out/app/lib /out/runtime-lib
-# Retry Maven wrapper bootstrap on transient wget/network failures before invoking the build.
-for attempt in 1 2 3; do
+# Retry Maven wrapper bootstrap with backoff on transient wget/network failures before invoking the build.
+attempt=1
+for delay in 5 15 45 0; do
   if /src/ontomato/mvnw -B -ntp --version >/dev/null; then
     break
   fi
-  if [ "${attempt}" -eq 3 ]; then
+  if [ "${delay}" -eq 0 ]; then
     exit 1
   fi
-  echo "mvnw bootstrap failed (attempt ${attempt}/3), retrying in 5s..." >&2
-  sleep 5
+  echo "mvnw bootstrap failed (attempt ${attempt}/4), retrying in ${delay}s..." >&2
+  sleep "${delay}"
+  attempt=$((attempt + 1))
 done
 /src/ontomato/mvnw -B -ntp -f "${reactor}/pom.xml" -s "${MAVEN_SETTINGS}" \
   -pl "${APP_MODULE}" -am -DskipTests \
