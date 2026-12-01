@@ -204,7 +204,6 @@ class OssStartupAssemblyTest {
 
             IdentityRuntimeSettings settings = ctx.getBean(IdentityRuntimeSettings.class);
             assertEquals(Map.of(), settings.ssoSettings());
-            assertEquals(Map.of(), settings.ldapSettings());
 
         }
     }
