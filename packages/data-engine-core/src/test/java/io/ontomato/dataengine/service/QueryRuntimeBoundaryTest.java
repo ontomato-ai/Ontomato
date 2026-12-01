@@ -514,8 +514,9 @@ class QueryRuntimeBoundaryTest {
           user.getDomainId(),
           io.ontomato.dataengine.service.agent.OntologyAgentStore.RETRIEVER);
       jdbc.update(
-          "INSERT INTO ontology_agent_runs(id,session_id,request,input_hash,deadline,qc_id,quality_adoption)"
-              + " VALUES(?::uuid,?::uuid,'{}'::jsonb,'h',now(),?::uuid,?::jsonb)",
+          "INSERT INTO ontology_agent_runs(id,session_id,request,input_hash,open,deadline,external,"
+              + "decision_revision,qc_id,quality_adoption)"
+              + " VALUES(?::uuid,?::uuid,'{}'::jsonb,'h',false,now(),false,0,?::uuid,?::jsonb)",
           runId,
           sessionId,
           runningId,
