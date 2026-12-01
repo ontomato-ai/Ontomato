@@ -115,14 +115,42 @@
     overflow: visible;
     pointer-events: none;
   }
-  .wf-graph-lines line {
+  .wf-graph-lines path {
     stroke: var(--sdk-border-color);
     stroke-width: 1.5;
+    fill: none;
     marker-end: url(#wf-arrow);
+  }
+  .wf-graph-lines path.is-accent {
+    stroke: var(--sdk-color-primary);
+  }
+  .wf-graph-edge-label {
+    fill: var(--sdk-text-color-secondary);
+    font-size: 10px;
+    paint-order: stroke;
+    stroke: var(--sdk-fill-color-blank);
+    stroke-width: 4px;
+    stroke-linejoin: round;
+    text-anchor: middle;
+    pointer-events: none;
+  }
+  .wf-graph-edge-group {
+    cursor: pointer;
+  }
+  .wf-graph-edge-hit {
+    stroke: transparent;
+    stroke-width: 18;
+    fill: none;
+    pointer-events: stroke;
+  }
+  .wf-graph-edge-group:hover .wf-graph-edge-line,
+  .wf-graph-edge-group:focus .wf-graph-edge-line {
+    stroke: var(--sdk-color-primary);
+    stroke-width: 2.5;
   }
   .wf-graph-node {
     position: absolute;
-    width: 164px;
+    width: 136px;
     min-height: 52px;
     padding: 8px 10px;
     border: 1px solid var(--sdk-border-color);
@@ -307,7 +335,7 @@
     <sdk-dialog
       v-model="viewDialogOpen"
       :title="viewDialogTitle"
-      width="min(1120px, calc(100% - 2rem))"
+      width="min(1440px, calc(100% - 2rem))"
       append-to-body
       destroy-on-close
     >
@@ -321,6 +349,7 @@
               · {{ t('graph.start') }}: {{ workflowGraph.startNode || '—' }}
             </span>
             <span>{{ t('graph.clickHint') }}</span>
+            <span>{{ t('graph.directionHint') }}</span>
           </div>
           <div v-if="graphLoading" v-sdk-loading="true" class="wf-graph-empty">
             {{ t('graph.loading') }}
@@ -341,14 +370,31 @@
                     <path d="M0,0 L8,4 L0,8 z" fill="var(--sdk-border-color)"></path>
                   </marker>
                 </defs>
-                <line
+                <g
                   v-for="line in graphLines"
                   :key="line.id"
-                  :x1="line.x1"
-                  :y1="line.y1"
-                  :x2="line.x2"
-                  :y2="line.y2"
-                ></line>
+                  class="wf-graph-edge-group"
+                  role="button"
+                  tabindex="0"
+                  :aria-label="`${line.source} → ${line.target} ${line.label}`"
+                  :data-edge-id="line.id"
+                  @click="selectEdge(line)"
+                  @keydown.enter="selectEdge(line)"
+                >
+                  <path class="wf-graph-edge-hit" :d="line.path"></path>
+                  <path
+                    class="wf-graph-edge-line"
+                    :class="{ 'is-accent': line.tone === 'accent' }"
+                    :d="line.path"
+                  ></path>
+                  <text
+                    v-show="line.label"
+                    class="wf-graph-edge-label"
+                    :x="line.labelX"
+                    :y="line.labelY"
+                    data-edge-label
+                  >{{ line.label }}</text>
+                </g>
               </svg>
               <button
                 v-for="node in graphNodes"
@@ -376,6 +422,33 @@
       <template #footer>
         <div class="wf-dialog-footer">
           <sdk-button @click="closeView">{{ t('action.close') }}</sdk-button>
+        </div>
+      </template>
+    </sdk-dialog>
+
+    <!-- Transition details modal -->
+    <sdk-dialog
+      v-model="edgeDialogOpen"
+      :title="selectedEdge ? `${selectedEdge.source} → ${selectedEdge.target}` : t('edge.title')"
+      width="min(680px, calc(100% - 2rem))"
+      append-to-body
+      destroy-on-close
+    >
+      <div v-if="selectedEdge" class="wf-dialog-body" data-workflow-edge-detail>
+        <div class="wf-node-grid">
+          <div v-for="field in selectedEdgeFields" :key="field.label" class="wf-node-field">
+            <span class="wf-node-field-label">{{ field.label }}</span>
+            <span class="wf-node-field-value">{{ field.value }}</span>
+          </div>
+        </div>
+        <details open>
+          <summary>{{ t('edge.raw') }}</summary>
+          <pre class="wf-code">{{ pretty(selectedEdge.raw) }}</pre>
+        </details>
+      </div>
+      <template #footer>
+        <div class="wf-dialog-footer">
+          <sdk-button @click="closeEdge">{{ t('action.close') }}</sdk-button>
         </div>
       </template>
     </sdk-dialog>

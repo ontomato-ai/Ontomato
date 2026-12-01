@@ -4,7 +4,7 @@ This panel presents domain workflows (`platform:Workflow`) as read-only graphs. 
 
 ## Rules from the owner (`platform:Workflow`)
 
-1. **Workflows are read-only in the UI.** Open an existing workflow via `viewing` to inspect its canonical graph (`graph`), read-only form, case object mapping (`runContract`), and legacy step projection (`steps`). Graph nodes open a node-details dialog; no write action is exposed.
+1. **Workflows are read-only in the UI.** Open an existing workflow via `viewing` to inspect its canonical graph (`graph`), read-only form, case object mapping (`runContract`), and legacy step projection (`steps`). Graph nodes open node details and directed edges open transition details; no write action is exposed.
 2. **The graph owner read** is `platform:Workflow.graph`. It returns the frozen canonical `startNode`, `nodes`, and `transitions`; the panel never reconstructs graph edges from `stepsSummary`.
 3. **Effective capability grants (`inspectingGrants`)** show four read-only audit lists:
    - `grantCaseScopedSteps`: steps authorized per run for the current assignee (no role-level grant written on activation).
@@ -20,7 +20,7 @@ Use `present` with `{ search: "<keyword>" }` to filter the catalog by workflow n
 
 ### Inspect an existing workflow definition (read-only)
 
-Use `present` with `{ viewing: { className: "platform:Workflow", primaryKey: "<workflowId>" } }` to open the read-only graph and definition dialog. Select a graph node to open `selectedGraphNode`; close the node with `{ selectedGraphNode: null }`, or close the graph with `{ viewing: null }`.
+Use `present` with `{ viewing: { className: "platform:Workflow", primaryKey: "<workflowId>" } }` to open the read-only graph and definition dialog. Select a graph node to open `selectedGraphNode`, or select a directed edge to inspect its outcome, priority, default flag, guard and raw transition. Close the node with `{ selectedGraphNode: null }`, close the edge with `{ selectedGraphEdge: null }`, or close the graph with `{ viewing: null }`.
 
 ### Inspect effective capability grants
 

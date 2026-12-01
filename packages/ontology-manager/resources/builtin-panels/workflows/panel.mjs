@@ -36,8 +36,8 @@ function presetLayout(nodes, transitions, startNode = null) {
     rowByLevel.set(level, row + 1);
     return {
       ...node,
-      x: 24 + level * 210,
-      y: 24 + row * 76,
+      x: 24 + level * 145,
+      y: 24 + row * 68,
       tone: node.tone ?? (node.id === startNode ? "accent" : "default"),
     };
   });
@@ -64,6 +64,11 @@ function edgeList(transitions) {
       id: `${edge.from}:${edge.to}:${edge.outcome ?? "completed"}:${index}`,
       source: edge.from,
       target: edge.to,
+      outcome: edge.outcome ?? "completed",
+      guard: edge.guard ?? null,
+      isDefault: edge.isDefault === true,
+      priority: edge.priority ?? 0,
+      raw: edge,
       tone: edge.isDefault ? "neighbor" : edge.guard ? "accent" : "default",
     }];
   });
@@ -75,20 +80,28 @@ function placedLines(nodes, edges) {
     const source = byId.get(edge.source);
     const target = byId.get(edge.target);
     if (!source || !target) return [];
+    const x1 = source.x + 136;
+    const y1 = source.y + 26;
+    const x2 = target.x;
+    const y2 = target.y + 26;
+    const bend = Math.max(36, Math.abs(x2 - x1) * 0.42);
     return [{
       ...edge,
-      x1: source.x + 82,
-      y1: source.y + 26,
-      x2: target.x + 82,
-      y2: target.y + 26,
+      x1,
+      y1,
+      x2,
+      y2,
+      path: `M ${x1} ${y1} C ${x1 + bend} ${y1}, ${x2 - bend} ${y2}, ${x2} ${y2}`,
+      labelX: (x1 + x2) / 2,
+      labelY: (y1 + y2) / 2 - 6,
     }];
   });
 }
 
 function graphDimensions(nodes) {
   return {
-    width: Math.max(320, ...nodes.map(node => node.x + 190)),
-    height: Math.max(180, ...nodes.map(node => node.y + 92)),
+    width: Math.max(320, ...nodes.map(node => node.x + 150)),
+    height: Math.max(180, ...nodes.map(node => node.y + 80)),
   };
 }
 
@@ -123,6 +136,7 @@ await mountPanel({
     const graphLoading = computed(() => state.value.graphLoading === true);
     const graphError = computed(() => state.value.graphError || "");
     const selectedNodeId = computed(() => state.value.selectedGraphNode ?? "");
+    const selectedEdgeId = computed(() => state.value.selectedGraphEdge ?? "");
     const viewLabel = usePanelOutput("viewForm", "label");
     const viewDialogTitle = computed(() =>
       viewLabel.value ? t("view.titleNamed", { name: viewLabel.value }) : t("view.title"),
@@ -175,7 +189,13 @@ await mountPanel({
     const grantsEmpty = computed(() => !grantsLoading.value && !grantsError.value && !grantsHasWorkflowAuthority.value);
 
     async function loadWorkflowGraph(ref) {
-      instance.state.setState({ workflowGraph: null, graphLoading: true, graphError: "", selectedGraphNode: null });
+      instance.state.setState({
+        workflowGraph: null,
+        graphLoading: true,
+        graphError: "",
+        selectedGraphNode: null,
+        selectedGraphEdge: null,
+      });
       try {
         await nextTick();
         const context = await instance.memberContext("graphSource");
@@ -203,12 +223,19 @@ await mountPanel({
         inspectingGrants: null,
         selectedScenario: null,
         selectedGraphNode: null,
+        selectedGraphEdge: null,
       });
       await loadWorkflowGraph(ref);
     }
 
     function closeView() {
-      instance.state.setState({ viewing: null, workflowGraph: null, selectedGraphNode: null, graphError: "" });
+      instance.state.setState({
+        viewing: null,
+        workflowGraph: null,
+        selectedGraphNode: null,
+        selectedGraphEdge: null,
+        graphError: "",
+      });
     }
 
     const graphNodes = computed(() => {
@@ -216,11 +243,16 @@ await mountPanel({
       return graph ? presetLayout(graph.nodes, graph.transitions, graph.startNode) : [];
     });
     const graphEdges = computed(() => workflowGraph.value ? edgeList(workflowGraph.value.transitions) : []);
-    const graphLines = computed(() => placedLines(graphNodes.value, graphEdges.value));
+    const graphLines = computed(() =>
+      placedLines(graphNodes.value, graphEdges.value).map(line => ({
+        ...line,
+        label: edgeLabel(line),
+      })));
     const graphBounds = computed(() => graphDimensions(graphNodes.value));
     const graphWidth = computed(() => graphBounds.value.width);
     const graphHeight = computed(() => graphBounds.value.height);
     const selectedNode = computed(() => workflowGraph.value?.nodes.find(node => node.id === selectedNodeId.value) ?? null);
+    const selectedEdge = computed(() => graphLines.value.find(edge => edge.id === selectedEdgeId.value) ?? null);
     const nodeDialogOpen = computed({
       get: () => Boolean(selectedNode.value),
       set: open => {
@@ -243,6 +275,26 @@ await mountPanel({
         { label: t("node.wait"), value: valueText(node.wait) },
       ];
     });
+    const selectedEdgeFields = computed(() => {
+      const edge = selectedEdge.value;
+      if (!edge) return [];
+      return [
+        { label: t("edge.from"), value: edge.source },
+        { label: t("edge.to"), value: edge.target },
+        { label: t("edge.outcome"), value: t(`edge.${edge.outcome}`) },
+        { label: t("edge.priority"), value: String(edge.priority) },
+        { label: t("edge.isDefault"), value: edge.isDefault ? t("edge.yes") : t("edge.no") },
+        { label: t("edge.guard"), value: valueText(edge.guard) },
+      ];
+    });
+
+    function edgeLabel(edge) {
+      const outcome = t(`edge.${edge.outcome}`);
+      if (edge.guard) return `${outcome} · ${t("edge.condition")}`;
+      if (edge.outcome !== "completed") return outcome;
+      if (edge.isDefault) return t("edge.default");
+      return "";
+    }
 
     function selectGraphNode(id) {
       instance.state.set("selectedGraphNode", id || null);
@@ -250,6 +302,21 @@ await mountPanel({
 
     function closeNode() {
       instance.state.set("selectedGraphNode", null);
+    }
+
+    function selectEdge(edge) {
+      instance.state.set("selectedGraphEdge", edge.id);
+    }
+
+    const edgeDialogOpen = computed({
+      get: () => Boolean(selectedEdge.value),
+      set: open => {
+        if (!open) instance.state.set("selectedGraphEdge", null);
+      },
+    });
+
+    function closeEdge() {
+      instance.state.set("selectedGraphEdge", null);
     }
 
     function openGrants(ref) {
@@ -263,6 +330,7 @@ await mountPanel({
 
     usePanelBack(() => Boolean(viewing.value), closeView, { pushHistory: false });
     usePanelBack(() => Boolean(selectedNode.value), closeNode, { pushHistory: false });
+    usePanelBack(() => Boolean(selectedEdge.value), closeEdge, { pushHistory: false });
     usePanelBack(() => Boolean(inspectingGrants.value), closeGrants, { pushHistory: false });
 
     const viewDialogOpen = computed({
@@ -315,6 +383,11 @@ await mountPanel({
       nodeDialogOpen,
       nodeLabel: nodeTitle,
       selectGraphNode,
+      selectedEdge,
+      selectedEdgeFields,
+      edgeDialogOpen,
+      selectEdge,
+      closeEdge,
       closeNode,
       pretty: value => JSON.stringify(value, null, 2),
     };

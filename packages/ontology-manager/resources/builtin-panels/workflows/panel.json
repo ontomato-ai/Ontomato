@@ -35,6 +35,12 @@
           "type": "string"
         }
       },
+      "selectedGraphEdge": {
+        "type": {
+          "kind": "scalar",
+          "type": "string"
+        }
+      },
       "selectedScenario": {
         "type": {
           "kind": "scalar",
@@ -367,6 +373,22 @@
         "graph.nodes": "{count} nodes",
         "graph.transitions": "{count} transitions",
         "graph.clickHint": "Select a node to inspect its execution contract.",
+        "graph.directionHint": "Arrows show flow direction; edge labels show outcomes and conditions.",
+        "edge.completed": "Completed",
+        "edge.approved": "Approved",
+        "edge.rejected": "Rejected",
+        "edge.default": "Default",
+        "edge.condition": "Condition",
+        "edge.title": "Transition details",
+        "edge.from": "From",
+        "edge.to": "To",
+        "edge.outcome": "Outcome",
+        "edge.priority": "Priority",
+        "edge.isDefault": "Default branch",
+        "edge.guard": "Guard",
+        "edge.raw": "Full transition",
+        "edge.yes": "Yes",
+        "edge.no": "No",
         "graph.rawTitle": "Canonical definition",
         "node.title": "Node details",
         "node.kind": "Node kind",
@@ -438,6 +460,22 @@
         "graph.nodes": "{count} 个节点",
         "graph.transitions": "{count} 条迁移",
         "graph.clickHint": "点击节点查看执行契约。",
+        "graph.directionHint": "箭头表示流转方向，边上的文字表示结果与条件。",
+        "edge.completed": "完成",
+        "edge.approved": "通过",
+        "edge.rejected": "退回",
+        "edge.default": "默认",
+        "edge.condition": "条件",
+        "edge.title": "流转详情",
+        "edge.from": "起点",
+        "edge.to": "终点",
+        "edge.outcome": "结果",
+        "edge.priority": "优先级",
+        "edge.isDefault": "默认分支",
+        "edge.guard": "条件",
+        "edge.raw": "完整 Transition",
+        "edge.yes": "是",
+        "edge.no": "否",
         "graph.rawTitle": "canonical 定义",
         "node.title": "环节详情",
         "node.kind": "节点类型",

@@ -533,6 +533,20 @@ describe("workflows builtin panel effective grants modal", () => {
       expect(document.body.querySelector("[data-workflow-node-detail]")).not.toBeNull();
     });
     expect(document.body.querySelector("[data-workflow-node-detail]")?.textContent).toContain("perUnit");
+    const nodeDialog = document.body.querySelector("[data-workflow-node-detail]")?.closest(".el-dialog");
+    nodeDialog?.querySelector<HTMLButtonElement>(".el-dialog__footer button")?.click();
+    await vi.waitFor(() => {
+      expect(document.body.querySelector("[data-workflow-node-detail]")).toBeNull();
+    });
+
+    const edge = graph.querySelector<SVGGElement>("[data-edge-id]");
+    expect(edge).not.toBeNull();
+    edge!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    await vi.waitFor(() => {
+      expect(document.body.querySelector("[data-workflow-edge-detail]")).not.toBeNull();
+    });
+    expect(document.body.querySelector("[data-workflow-edge-detail]")?.textContent).toContain("employee-check");
+    expect(document.body.querySelector("[data-workflow-edge-detail]")?.textContent).toContain("hr-review");
     expect(root.querySelector("[data-workflow-scenarios]")).toBeNull();
     expect(root.textContent).not.toContain("Test scenarios");
   });
