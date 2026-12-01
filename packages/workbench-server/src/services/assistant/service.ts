@@ -5,7 +5,7 @@ import { closeGovernanceWindow } from "./governance";
 import { closeAuthoringRun } from "./authoring";
 import { pageSkillContextSchema } from "@ontomato/contracts/page-context";
 import { agentHostSendResultSchema, type AgentHostCreateSession, type AgentHostSendRequest } from "@ontomato/contracts/agent-host";
-import { resolveLocale } from "../../i18n";
+import { resolveLocale, t } from "../../i18n";
 import { ChannelProcessClient } from "../agent-host/process";
 import { agentExecutionCredentials, executionActor } from "./execution";
 import { openAgentCaller } from "../agent-host/caller";
@@ -568,7 +568,7 @@ export const assistantService = {
         }
       }
     }
-    throw new HttpError(404, "Accepted dataset not found");
+    throw new HttpError(404, t("dashboard.datasetSourceUnavailable"), "DATASET_SOURCE_UNAVAILABLE");
   },
   async dataset(sessionId: string, id: string, owner: AssistantOwner) {
     const source = await this.datasetSource(sessionId, id, owner);

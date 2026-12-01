@@ -176,10 +176,15 @@ export const prepareDatasetSchema = z
     if (data.sourceAnalysis) context.addIssue({ code: z.ZodIssueCode.custom, message: "Sources are derived from the query files" });
   });
 export type DatasetPayload = z.infer<typeof datasetPayloadSchema>;
-/** Decode immutable dataset files into the current read view. */
+/**
+ * Decode a dataset file that is already on disk. Historical planning annotations are dropped before the current
+ * read-only view applies; new submissions still use the strict current schema.
+ */
 export function storedDataset(value: unknown): DatasetPayload {
   const current: Record<string, unknown> = { ...(value as Record<string, unknown>) };
   delete current.metricUses;
+  delete current.queryIntent;
+  delete current.queryCoverage;
   const check = current.selfCheck;
   if (check && typeof check === "object" && "comparisons" in check) {
     const { comparisons: _comparisons, ...rest } = check as Record<string, unknown>;

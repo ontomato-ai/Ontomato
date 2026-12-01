@@ -340,6 +340,9 @@ export const agentSessionServerOperations: readonly PanelServerOperation[] = [
         const created = { objectType: DASHBOARD, primaryKey: data.id };
         return { kind: "success", data, created, affected: { objectTypes: [DASHBOARD], objects: [created] } };
       } catch (error) {
+        if (error instanceof z.ZodError)
+          return { kind: "refusal", code: "DATASET_SOURCE_UNAVAILABLE",
+            message: tForLocale(credentials.locale, "dashboard.datasetSourceUnavailable") };
         return refusedSessionWrite(error, "REPORT_DASHBOARD_REFUSED");
       }
     },

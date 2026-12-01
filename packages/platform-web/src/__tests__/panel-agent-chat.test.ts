@@ -208,6 +208,7 @@ function emptyTaskSnapshot(sessionId: string): AgentSessionTaskSnapshot {
 }
 
 async function mountRegisteredChat(options: {
+  messageActions?: boolean;
   sessionId?: string; peer?: boolean; agentId?: string | null; agents?: AgentHostAgent[]; props?: Record<string, unknown>;
   target?: PanelConversationEntry["target"]; defaultAgent?: PanelChatHost["defaultAgent"];
   display?: () => ConversationDisplay;
@@ -247,7 +248,7 @@ async function mountRegisteredChat(options: {
       @update:sessionId="sessionChanged" @update:agentId="agentChanged" @update:artifact="artifactChanged" @expand="expanded" @entry-triggered="entryTriggered">
       <template #composer-context><span data-registered-composer-context /></template>
       <template #header-actions="scope"><span data-registered-header>{{scope.sessionId}}|{{scope.agentId}}|{{scope.title}}|{{scope.hasInitialInstruction}}</span></template>
-      <template #message-actions="scope"><button type="button" class="shell-message-action" :data-reply-id="scope.messageId">{{scope.runId}}|{{scope.text}}</button></template>
+      ${options.messageActions === false ? "" : '<template #message-actions="scope"><button type="button" class="shell-message-action" :data-reply-id="scope.messageId">{{scope.runId}}|{{scope.text}}</button></template>'}
       </projection>${options.peer ? '<projection slot="peer" />' : ''}`,
     manifest: { state: {
       agent: { type: objectInput(AGENT_DEFINITION), personal: false, deepLink: true, external: false },
@@ -370,6 +371,17 @@ function deferred<T>() {
 }
 
 describe("AgentChat registered member", () => {
+  it("renders result delivery actions for a report in historical member data", async () => {
+    const report = { id: chatId(90), sessionId: registeredSession, runId: oldRun, toolCallId: null,
+      path: "outputs/summary.md", size: 1, sha256: "a".repeat(64), mediaType: "text/markdown", seq: 1, createdAt: date };
+    const chat = await mountRegisteredChat({ sessionId: registeredSession, messageActions: false, props: { resultActions: true },
+      history: () => tail(registeredSession, { runs: [makeRun(oldRun, "stopped", oldMessage)],
+        messages: [assistantMessage(oldMessage, oldRun, 1, "[Summary](outputs/summary.md)")] }),
+      artifacts: () => ({ status: "ready", value: [report] }),
+    });
+    await vi.waitFor(() => expect(chat.member().querySelector('[role="group"]')).not.toBeNull());
+    expect(chat.artifactPort.resolveArtifact).toHaveBeenCalledWith(registeredSession, oldRun, "outputs/summary.md");
+  });
   it("keeps the created session after a refusal and sends a retry to that same session", async () => {
     let sends = 0;
     const newHistory = deferred<AgentSessionHistoryValue>();

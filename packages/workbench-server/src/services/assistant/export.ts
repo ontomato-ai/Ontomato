@@ -5,6 +5,10 @@ import { exportChartOption } from "../analysis-agent/delivery/chart-export";
 import { HttpError } from "../../utils/errors";
 import { chartBrandColors } from "@ontomato/contracts/chart-presentation";
 import { exportAssistantReportChartTheme } from "../chart-theme";
+import { datasetPayloadSchema } from "@ontomato/contracts/data-retrieval";
+
+// Export immutable result cells without requiring a historical recipe to be executable today.
+const exportDatasetSchema = datasetPayloadSchema.innerType().pick({ title: true, columns: true, rows: true, truncation: true }).strip();
 /** Resolve file references from the owning run before passing content to existing export renderers. */
 export async function exportMarkdown(
   sessionId: string,
@@ -46,11 +50,8 @@ export async function exportMarkdown(
     } else if (a.path.endsWith(".png"))
       rendered = `![${match[2]}](data:image/png;base64,${bytes.toString("base64")})`;
     else if (a.path.endsWith(".dataset.json")) {
-      const { payload } = await assistantService.dataset(
-        sessionId,
-        a.id,
-        owner,
-      );
+      await assistantService.datasetSource(sessionId, a.id, owner);
+      const payload = exportDatasetSchema.parse(JSON.parse(bytes.toString()));
       rendered = `${payload.title}\n\n${payload.truncation?.truncationHint ?? ""}\n\n${JSON.stringify({ columns: payload.columns, rows: payload.rows })}`;
     } else if (a.path.endsWith(".md"))
       rendered = await exportMarkdown(

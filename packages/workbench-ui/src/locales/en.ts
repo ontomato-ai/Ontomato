@@ -3,6 +3,20 @@ import platformSchedules from "@ontomato/platform-schedules/locales/en";
 
 // Generated from the original frontend messages using the keys the migrated pages actually use; extended as more pages are migrated.
 export default {
+  conversationResults: {
+    "generatePdf": "Create PDF report",
+    "pdfRequest": "Turn this result into a report for PDF export, preserving its evidence, data sources and scope. Return the generated report file link so I can use Download PDF below the reply. Result: {source}",
+    "actions": "Result actions",
+    "dashboard": "Create dashboard",
+    "ppt": "Create PPT",
+    "pdf": "Download PDF",
+    "openDashboard": "Open dashboard",
+    "dashboardName": "Analysis dashboard",
+    "submitting": "Submitting…",
+    "requestFailed": "Could not start this action. Please try again.",
+    "dashboardRequest": "Create a saved dashboard from the verified data and charts in this result: {source}. Preserve its scope and sources, and return a link to the saved dashboard.",
+    "pptRequest": "Turn this report into a downloadable PowerPoint presentation, preserving its evidence and scope: {source}. Return a link to the generated .pptx file."
+},
   skills: {
     diagnostics: {
       record_missing: "The source record is missing.",

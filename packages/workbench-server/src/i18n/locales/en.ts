@@ -2,6 +2,8 @@ import { scheduledTaskPanelMessages, scheduledTaskPanelTextEn } from "@ontomato/
 import { platformOntologyEn } from "./platform-ontology-en";
 
 export const en = {
+  "dashboard.createDataForbidden": "You do not have permission to create the data objects required by this dashboard. Contact your administrator.",
+  "dashboard.datasetSourceUnavailable": "The source dataset for this chart is no longer available or could not be verified. Ask the agent to retrieve the data again before adding it to a dashboard.",
   "panels.objectDetail.panelId": "Panel ID",
   "panels.objectDetail.panelName": "Detail panel",
   "panels.objectDetail.status": "Status",
