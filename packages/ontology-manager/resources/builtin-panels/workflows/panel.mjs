@@ -6,15 +6,21 @@ import {
   usePanelOutput,
 } from "@ontomato/sdk/panel";
 
+const NODE_WIDTH = 136;
+const COLUMN_GAP = 20;
+const LEVEL_GAP = 92;
+
 function presetLayout(nodes, transitions, startNode = null) {
   if (!nodes.length) return [];
   const ids = nodes.map(node => node.id);
+  const nodeOrder = new Map(ids.map((id, index) => [id, index]));
   const levels = new Map();
   if (startNode && ids.includes(startNode)) levels.set(startNode, 0);
   for (let pass = 0; pass <= nodes.length; pass += 1) {
     let changed = false;
     for (const edge of transitions) {
       if (!ids.includes(edge.from) || !ids.includes(edge.to)) continue;
+      if ((nodeOrder.get(edge.from) ?? 0) >= (nodeOrder.get(edge.to) ?? 0)) continue;
       const sourceLevel = levels.get(edge.from);
       if (sourceLevel === undefined) continue;
       const next = sourceLevel + 1;
@@ -30,14 +36,25 @@ function presetLayout(nodes, transitions, startNode = null) {
     if (!levels.has(id)) levels.set(id, freeLevel++);
   }
   const rowByLevel = new Map();
-  return nodes.map(node => {
+  const rows = new Map();
+  const rowCounts = new Map();
+  for (const node of nodes) {
     const level = levels.get(node.id) ?? 0;
     const row = rowByLevel.get(level) ?? 0;
     rowByLevel.set(level, row + 1);
+    rowCounts.set(level, row + 1);
+    rows.set(node.id, row);
+  }
+  const maxRows = Math.max(1, ...rowCounts.values());
+  const levelWidth = NODE_WIDTH + COLUMN_GAP;
+  return nodes.map(node => {
+    const level = levels.get(node.id) ?? 0;
+    const row = rows.get(node.id) ?? 0;
+    const centeredOffset = ((maxRows - (rowCounts.get(level) ?? 1)) * levelWidth) / 2;
     return {
       ...node,
-      x: 24 + level * 145,
-      y: 24 + row * 68,
+      x: 24 + centeredOffset + row * levelWidth,
+      y: 24 + level * LEVEL_GAP,
       tone: node.tone ?? (node.id === startNode ? "accent" : "default"),
     };
   });
@@ -80,28 +97,28 @@ function placedLines(nodes, edges) {
     const source = byId.get(edge.source);
     const target = byId.get(edge.target);
     if (!source || !target) return [];
-    const x1 = source.x + 136;
-    const y1 = source.y + 26;
-    const x2 = target.x;
-    const y2 = target.y + 26;
-    const bend = Math.max(36, Math.abs(x2 - x1) * 0.42);
+    const x1 = source.x + NODE_WIDTH / 2;
+    const y1 = source.y + 58;
+    const x2 = target.x + NODE_WIDTH / 2;
+    const y2 = target.y;
+    const bend = Math.max(28, Math.abs(y2 - y1) * 0.42);
     return [{
       ...edge,
       x1,
       y1,
       x2,
       y2,
-      path: `M ${x1} ${y1} C ${x1 + bend} ${y1}, ${x2 - bend} ${y2}, ${x2} ${y2}`,
+      path: `M ${x1} ${y1} C ${x1} ${y1 + bend}, ${x2} ${y2 - bend}, ${x2} ${y2}`,
       labelX: (x1 + x2) / 2,
-      labelY: (y1 + y2) / 2 - 6,
+      labelY: (y1 + y2) / 2,
     }];
   });
 }
 
 function graphDimensions(nodes) {
   return {
-    width: Math.max(320, ...nodes.map(node => node.x + 150)),
-    height: Math.max(180, ...nodes.map(node => node.y + 80)),
+    width: Math.max(320, ...nodes.map(node => node.x + NODE_WIDTH + 24)),
+    height: Math.max(180, ...nodes.map(node => node.y + 82)),
   };
 }
 

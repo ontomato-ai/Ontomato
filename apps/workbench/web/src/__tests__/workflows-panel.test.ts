@@ -550,4 +550,75 @@ describe("workflows builtin panel effective grants modal", () => {
     expect(root.querySelector("[data-workflow-scenarios]")).toBeNull();
     expect(root.textContent).not.toContain("Test scenarios");
   });
+
+  it("lays a long serial workflow out vertically so it stays narrow", async () => {
+    const nodes = Array.from({ length: 10 }, (_, index) => ({
+      id: `step-${index}`,
+      name: `Step ${index + 1}`,
+      kind: "task",
+      performer: "human",
+      capability: "action:check",
+    }));
+    const route = mountWorkflowsRoute((body) => {
+      const member = body.memberPath[0]?.member;
+      if (member === "catalog") {
+        return Response.json({
+          status: "ready",
+          value: { rows: [workflowRow("wf-long-graph", "Long workflow")], total: 1 },
+        });
+      }
+      if (member === "graphSource") {
+        return Response.json({
+          status: "ready",
+          value: {
+            primaryKey: "wf-long-graph",
+            label: "Long workflow",
+            fields: {
+              graph: {
+                kind: "json",
+                value: {
+                  schema: "ontomato.workflow.v2",
+                  startNode: "step-0",
+                  nodes,
+                  transitions: [
+                    ...nodes.slice(1).map((node, index) => ({
+                      from: `step-${index}`,
+                      to: node.id,
+                      outcome: "completed",
+                    })),
+                    { from: "step-9", to: "step-2", outcome: "rejected" },
+                  ],
+                },
+              },
+            },
+          },
+        });
+      }
+      return Response.json({ status: "empty" });
+    });
+
+    const root = await route.open();
+    const view = await vi.waitFor(() => {
+      const button = root.querySelector<HTMLButtonElement>('[data-local-action="view"]');
+      expect(button).not.toBeNull();
+      return button!;
+    });
+    view.click();
+
+    const graph = await vi.waitFor(() => {
+      const element = document.body.querySelector<HTMLElement>("[data-workflow-graph]");
+      expect(element).not.toBeNull();
+      expect(element!.textContent).toContain("10 nodes");
+      return element!;
+    });
+    const stage = graph.querySelector<HTMLElement>(".wf-graph-stage")!;
+    const width = Number.parseFloat(stage.style.width);
+    const height = Number.parseFloat(stage.style.height);
+    const tops = [...stage.querySelectorAll<HTMLElement>(".wf-graph-node")]
+      .map(node => node.style.top);
+    expect(width).toBeLessThanOrEqual(360);
+    expect(height).toBeGreaterThan(width);
+    expect(height).toBeLessThan(1000);
+    expect(new Set(tops).size).toBe(nodes.length);
+  });
 });

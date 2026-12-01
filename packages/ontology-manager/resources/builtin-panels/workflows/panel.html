@@ -98,11 +98,13 @@
   }
   .wf-graph-card {
     min-width: 0;
+    max-height: min(58vh, 680px);
     padding: var(--spacing-sm);
     border: 1px solid var(--sdk-border-color);
     border-radius: var(--radius-sm);
     background: var(--sdk-fill-color-blank);
     overflow: auto;
+    overscroll-behavior: contain;
   }
   .wf-graph-stage {
     position: relative;
