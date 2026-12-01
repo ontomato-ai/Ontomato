@@ -40,6 +40,17 @@ reactor="/src/${REACTOR_DIR}"
 test -f "${reactor}/pom.xml"
 test -x /src/ontomato/mvnw
 mkdir -p /out/app/lib /out/runtime-lib
+# Retry Maven wrapper bootstrap on transient wget/network failures before invoking the build.
+for attempt in 1 2 3; do
+  if /src/ontomato/mvnw -B -ntp --version >/dev/null; then
+    break
+  fi
+  if [ "${attempt}" -eq 3 ]; then
+    exit 1
+  fi
+  echo "mvnw bootstrap failed (attempt ${attempt}/3), retrying in 5s..." >&2
+  sleep 5
+done
 /src/ontomato/mvnw -B -ntp -f "${reactor}/pom.xml" -s "${MAVEN_SETTINGS}" \
   -pl "${APP_MODULE}" -am -DskipTests \
   package dependency:copy-dependencies \
