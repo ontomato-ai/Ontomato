@@ -745,12 +745,13 @@ describe("builtin-product-dashboards panel", () => {
     expect(saveCall.target).toEqual({ kind: "object", objectType: DASHBOARD, primaryKey: "d1" });
     expect(saveCall.input).toEqual({
       groups: [
-        { id: "g2", title: "Pipeline", metrics: [], charts: [] },
+        { id: "g2", title: "Pipeline", metrics: [], charts: [], tables: [] },
         {
           id: "g1",
           title: "Revenue",
           metrics: [{ id: "m1", layout: { colSpan: 3, rowSpan: 1 } }],
           charts: [{ id: "c1", layout: { colSpan: 6, rowSpan: 2 } }],
+          tables: [],
         },
       ],
     });
