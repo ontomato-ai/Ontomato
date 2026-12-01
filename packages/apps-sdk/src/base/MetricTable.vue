@@ -27,6 +27,8 @@ const props = withDefaults(
     formats?: ChartDisplay["formats"];
     /** Optional saved display sort specification (`ChartDisplay["sort"]`). */
     sort?: ChartDisplay["sort"];
+    /** Enable interactive column sorting and value filtering controls in the table header (default `true`). */
+    allowArrange?: boolean;
     /** Allow opening the table in a centered fullscreen zoom modal via the internal toolbar. */
     allowZoom?: boolean;
     /** Optional controlled open state for the fullscreen zoom modal. */
@@ -45,6 +47,7 @@ const props = withDefaults(
     metricOverride: undefined,
     formats: undefined,
     sort: undefined,
+    allowArrange: true,
     allowZoom: false,
     zoomed: undefined,
     tableMaxRows: 500,
@@ -168,12 +171,15 @@ function formatCell(value: unknown, format: NonNullable<ChartDisplay["formats"]>
   return chartValueText(value, undefined);
 }
 
-const arrange = computed<TableArrangeLabels>(() => ({
+const arrangeLabels = computed<TableArrangeLabels>(() => ({
   filter: (column: string) => (isZh.value ? `筛选 ${column}` : `Filter ${column}`),
   search: isZh.value ? "搜索选项" : "Search values",
   all: isZh.value ? "全选" : "All",
   empty: isZh.value ? "空" : "(empty)",
 }));
+const inlineArrange = computed<TableArrangeLabels | undefined>(() =>
+  props.allowArrange ? arrangeLabels.value : undefined,
+);
 
 const tableSummary = computed<{
   table: TableData;
@@ -311,7 +317,7 @@ defineExpose({
             <TablePreview
               :table="tableSummary.table"
               :page-size="pageSize"
-              :arrange="arrange"
+              :arrange="inlineArrange"
               :empty-text="isZh ? '暂无数据' : 'No data'"
             />
           </div>
@@ -381,7 +387,7 @@ defineExpose({
           <TablePreview
             :table="tableSummary.table"
             :page-size="50"
-            :arrange="arrange"
+            :arrange="arrangeLabels"
             :empty-text="isZh ? '暂无数据' : 'No data'"
             wrap
           />
@@ -494,15 +500,17 @@ defineExpose({
 }
 
 .sdk-metric-table-body :deep(.table-preview-table.is-two:not(.is-wrap) .table-preview-cell) {
-  max-width: clamp(120px, 55cqw, 480px);
+  max-width: clamp(100px, 46cqw, 480px);
 }
 
-.sdk-metric-table-body :deep(.table-preview-table:not(.is-single):not(.is-wrap) .table-preview-heading) {
+.sdk-metric-table-body :deep(.table-preview-table:not(.is-single):not(.is-wrap) .table-preview-heading),
+.sdk-metric-table-body :deep(.table-preview-table:not(.is-single):not(.is-wrap) .table-preview-heading-button) {
   max-width: clamp(90px, 38cqw, 280px);
 }
 
-.sdk-metric-table-body :deep(.table-preview-table.is-two:not(.is-wrap) .table-preview-heading) {
-  max-width: clamp(90px, 55cqw, 280px);
+.sdk-metric-table-body :deep(.table-preview-table.is-two:not(.is-wrap) .table-preview-heading),
+.sdk-metric-table-body :deep(.table-preview-table.is-two:not(.is-wrap) .table-preview-heading-button) {
+  max-width: clamp(90px, 46cqw, 280px);
 }
 
 .sdk-metric-table-footer {
