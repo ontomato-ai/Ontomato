@@ -80,6 +80,7 @@ type Options = {
   historyWait?: Map<string, Promise<void>>;
   directory?: () => ProductPanelReadResponse | Promise<ProductPanelReadResponse>;
   listWait?: Promise<void>;
+  operationsWait?: Promise<void>;
   fromDashboard?: boolean;
 };
 
@@ -145,7 +146,10 @@ export async function mountRegisteredConsumer(options: Options = {}) {
     }
     if (request.path === "/api/product-panels/read") {
       const body = productPanelReadRequestSchema.parse(request.body);
-      if ("operations" in body && body.operations) return value(descriptors);
+      if ("operations" in body && body.operations) {
+        await options.operationsWait;
+        return value(descriptors);
+      }
       if (!("dataName" in body)) return nothingAt(request);
       panelReads.push(body);
       const sessionId = (body.inputs?.sessionTarget as { primaryKey?: string } | undefined)?.primaryKey;

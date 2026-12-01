@@ -9,6 +9,24 @@ const prompt = "Only say received";
 const eventually = vi.waitFor;
 const entry = (agentId = sales.id, page = dashboard) => ({ agentId, prompt, page });
 
+it("sends the first prompt once when no session exists and no source page carries it", async () => {
+  const operationsWait = deferred<void>();
+  const member = await mountRegisteredConsumer({ sessions: [], operationsWait: operationsWait.promise });
+  await member.arrive({ agentId: sales.id, prompt });
+  await eventually(() => expect(member.selectedAgent(), member.trace()).toBe(sales.id));
+  await flushPromises();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(member.operations("createSession")).toEqual([]);
+  operationsWait.resolve();
+  await eventually(() => expect(member.operations("send"), member.trace()).toHaveLength(1));
+  expect(member.operations("createSession")).toMatchObject([{ call: { target: { primaryKey: sales.id } } }]);
+  expect(member.created).toHaveLength(1);
+  expect(member.operations("send")[0]?.call.target.primaryKey).toBe(member.created[0]!.id);
+  expect(member.operations("send")[0]?.call.input.message).toContain(prompt);
+  expect(member.router.currentRoute.value.query.prompt).toBeUndefined();
+  expect(member.input().element.value).toBe("");
+});
+
 it("continues the held session for this page once, without closing or remounting the board", async () => {
   const session = sessionRow();
   remember(session);
