@@ -870,6 +870,7 @@ public class OntologyRetrievalService {
 
   @Scheduled(fixedDelay = 500)
   public void recover() {
+    changes.deliverPendingRunChanges();
     for(var failed:store.rows("SELECT r.id,r.session_id,r.admission_error,s.user_id,s.domain_id FROM ontology_agent_runs r JOIN ontology_agent_sessions s ON s.id=r.session_id WHERE r.admission_error IS NOT NULL AND NOT EXISTS(SELECT 1 FROM ontology_retrieval_deliveries d WHERE d.run_id=r.id)"))
       admissionFailed(failed.getString("session_id"),failed.getString("id"),owner(failed),failed.getString("admission_error"));
     for (var row :
@@ -916,9 +917,19 @@ public class OntologyRetrievalService {
               }
               // Only the lifecycle view is read each pass; the full snapshot once the run has stopped.
               var view = runtime.status(owner.domainId(), id);
-              if(!row.getBooleanValue("runtime_admitted")) {
-                store.update("UPDATE ontology_agent_runs SET runtime_admitted=true WHERE id=?",uuid(id));
-                changes.run(session,id,owner,"progress");
+              if (!row.getBooleanValue("runtime_admitted")) {
+                boolean agentChannel = row.getJSONObject("request").getBooleanValue("agentChannel");
+                // Progress is emitted at most once when runtime_admitted flips false -> true, and never overwrites delivery.
+                int updated = agentChannel
+                    ? store.update(
+                        "UPDATE ontology_agent_runs SET runtime_admitted=true,"
+                            + " pending_change_kind=COALESCE(pending_change_kind,'progress')"
+                            + " WHERE id=? AND NOT runtime_admitted",
+                        uuid(id))
+                    : store.update(
+                        "UPDATE ontology_agent_runs SET runtime_admitted=true WHERE id=? AND NOT runtime_admitted",
+                        uuid(id));
+                if (updated != 0 && agentChannel) changes.run(session, id, owner, "progress");
               }
               if ("running".equals(view.getString("status"))) {
                 if (Instant.parse(row.getString("deadline")).toEpochMilli() <= System.currentTimeMillis()) {

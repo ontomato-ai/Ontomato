@@ -13,14 +13,21 @@ public class RetrievalResults {
   public RetrievalResults(OntologyAgentStore store,AgentChannelChanges changes) { this.store=store;this.changes=changes; }
 
   public void publish(String retrieval, String run, Owner owner, JSONObject data) {
-    boolean inserted=store.transaction(() -> {
-      store.run(retrieval, run, owner);
+    boolean inserted = store.transaction(() -> {
+      var row = store.run(retrieval, run, owner);
       // Serialize publication per retrieval: a cursor must never skip an uncommitted earlier result.
       store.one("SELECT id FROM ontology_agent_sessions WHERE id=? FOR UPDATE", uuid(retrieval));
-      return store.update("INSERT INTO ontology_retrieval_deliveries(run_id,source,source_id,data) VALUES(?,'retriever',?,?::jsonb) ON CONFLICT(run_id,source,source_id) DO NOTHING",
-          uuid(run), uuid(run), AgentJson.json(data))!=0;
+      boolean added = store.update(
+          "INSERT INTO ontology_retrieval_deliveries(run_id,source,source_id,data)"
+              + " VALUES(?,'retriever',?,?::jsonb) ON CONFLICT(run_id,source,source_id) DO NOTHING",
+          uuid(run), uuid(run), AgentJson.json(data)) != 0;
+      if (added && row.getJSONObject("request").getBooleanValue("agentChannel")) {
+        // Delivery is at most once per run (enforced by UNIQUE(run_id,source,source_id)) and supersedes progress.
+        store.update("UPDATE ontology_agent_runs SET pending_change_kind='delivery' WHERE id=?", uuid(run));
+      }
+      return added;
     });
-    if(inserted) changes.run(retrieval,run,owner,"delivery");
+    if (inserted) changes.run(retrieval, run, owner, "delivery");
   }
 
   public List<JSONObject> forRun(String retrieval, String run, Owner owner) {

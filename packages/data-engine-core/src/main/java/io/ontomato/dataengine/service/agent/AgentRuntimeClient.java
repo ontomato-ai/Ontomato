@@ -72,6 +72,9 @@ public class AgentRuntimeClient {
       } else if (path.contains("/status?waitFor=stopped")) {
         // The runtime holds a stop wait for at most 60 seconds; this must not time out first.
         timeout = Duration.ofSeconds(70);
+      } else if (path.startsWith("/v1/channel/runs/") && path.endsWith("/changed")) {
+        // Change signals are best-effort notifications retried by recovery; bound each attempt tightly.
+        timeout = Duration.ofSeconds(3);
       }
       if (timeout != null) builder.timeout(timeout);
     }
