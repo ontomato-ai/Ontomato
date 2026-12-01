@@ -670,7 +670,7 @@ describe("builtin-product-dashboards panel", () => {
     const groups = [...element.querySelectorAll<HTMLElement>(".sdk-grouped-grid-group")];
     expect(groups.map((g) => g.getAttribute("data-group-id"))).toEqual(["g1", "g2"]);
     expect(groups[1]!.textContent).toContain("No charts in this group yet");
-    expect(groups[1]!.textContent).toContain("Add to dashboard");
+    expect(groups[1]!.textContent).toContain("In the conversation, use Create dashboard to save result charts here, or drag existing cards into this group.");
 
     // D-05: topbar has no extra Add group or Refresh all toolbar, and createBoard uses the default button style.
     expect(element.querySelector('[data-action="add-group"]')).toBeNull();

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch, type Component, type FunctionalComponent, type VNode } from "vue";
+import { computed, defineComponent, h, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch, type Component, type FunctionalComponent, type PropType, type VNode } from "vue";
 import { platformRoutes as routes } from "@ontomato/platform-shell/routes";
 import { ElMessage } from "element-plus";
 import { useI18n } from "vue-i18n";
@@ -22,6 +22,7 @@ import { panelOperationConfirmationResultSchema } from "@ontomato/contracts/pane
 import type { DefaultAgent } from "@ontomato/contracts/default-agent";
 import { AGENT_DEFINITION, AGENT_SESSION } from "@ontomato/contracts/platform-object-identifiers";
 import type { RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values";
+import type { RuntimeArtifact } from "@ontomato/contracts/agent-runtime-artifacts";
 import DatasetActions from "./DatasetActions.vue";
 import ChartFileActions from "./ChartFileActions.vue";
 import WorkbenchAppearanceDialog from "./WorkbenchAppearanceDialog.vue";
@@ -36,6 +37,22 @@ defineOptions({ inheritAttrs: false });
 const artifactRenderers = [
   { path: /\.clarification\.json$/i, component: ClarificationRenderer },
 ];
+
+/** The workbench host's artifact business actions, shared by the native shell and panel-mounted conversations. */
+const WorkbenchArtifactActions = defineComponent({
+  name: "WorkbenchArtifactActions",
+  props: {
+    artifact: { type: Object as PropType<RuntimeArtifact>, required: true },
+    title: { type: String, required: true },
+    caption: { type: String, default: undefined },
+  },
+  setup(props) {
+    return () => [
+      h(DatasetActions, { artifact: props.artifact, title: props.title, onOpenDashboard: openDashboardPage }),
+      h(ChartFileActions, { artifact: props.artifact, title: props.title, caption: props.caption, onOpenDashboard: openDashboardPage }),
+    ];
+  },
+});
 
 /**
  * The agent platform's conversation and the pages it opens beside a conversation. Both editions mount it; each
@@ -270,8 +287,8 @@ const cancelRunId = computed(() => {
     && sessionTarget.primaryKey === conversationId.value ? queryText(cancelRunId) : null;
 });
 const shell = ref<InstanceType<typeof AgentShell> | null>(null);
-const conversationServices: Pick<PanelChatHost, "feedback" | "panelOperations" | "pageLinks" | "artifactRenderers"> = {
-  feedback, panelOperations, pageLinks, artifactRenderers,
+const conversationServices: Pick<PanelChatHost, "feedback" | "panelOperations" | "pageLinks" | "artifactRenderers" | "artifactActions"> = {
+  feedback, panelOperations, pageLinks, artifactRenderers, artifactActions: WorkbenchArtifactActions,
 };
 
 function objectTarget(className: string, primaryKey: string | null) {
@@ -904,9 +921,8 @@ function appearanceSaved(value: WorkbenchAppearance) {
       />
       <slot v-else name="feature" :feature-id="page" />
     </template>
-    <template #artifact-actions="{ artifact, title, caption }">
-      <DatasetActions :artifact="artifact" :title="title" @open-dashboard="openDashboardPage" />
-      <ChartFileActions :artifact="artifact" :title="title" :caption="caption" @open-dashboard="openDashboardPage" />
+    <template #artifact-actions="scope">
+      <WorkbenchArtifactActions v-bind="scope" />
     </template>
   </AgentShell>
   <WorkbenchAppearanceDialog

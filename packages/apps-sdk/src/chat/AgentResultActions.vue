@@ -50,7 +50,7 @@ watch([() => props.scope.sessionId, () => props.scope.runId, () => props.scope.m
 const visible = computed(() => Boolean(props.scope.sessionId && props.scope.text.trim()));
 const disabled = computed(() => props.busy || pending.value);
 
-async function request(kind: "ppt" | "pdf") {
+async function requestResult(kind: "ppt" | "pdf") {
   if (disabled.value) return;
   pending.value = true;
   failure.value = "";
@@ -96,13 +96,13 @@ async function openDashboard() {
       <button v-else type="button" disabled :title="t('conversationResults.dashboardNeedsData')">
         <component :is="appIcon('dashboards')" :size="14" />{{ t('conversationResults.dashboard') }}
       </button>
-      <button type="button" :disabled="disabled" @click="request('ppt')">
+      <button type="button" :disabled="disabled" @click="requestResult('ppt')">
         <component :is="appIcon('presentation')" :size="14" />{{ t('conversationResults.ppt') }}
       </button>
       <OperationButton v-if="files.report && pdfOperation" :key="`pdf-${files.report.id}`" operation="downloadReportPdf"
         :label="t('conversationResults.pdf')" icon="download" size="small" :disabled="disabled"
         :parameters="{ artifactId: files.report.id }" :notify-success="false" />
-      <button v-else type="button" :disabled="disabled" @click="request('pdf')">
+      <button v-else type="button" :disabled="disabled" @click="requestResult('pdf')">
         <component :is="appIcon('download')" :size="14" />{{ t('conversationResults.generatePdf') }}
       </button>
     </div>
