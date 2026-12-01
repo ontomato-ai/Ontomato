@@ -38,7 +38,8 @@ class VectorResourceServiceImplTest {
 
 	private static final Map<String, Object> PRODUCT = Map.of("className", "/Product", "attrs", List.of(
 			Map.of("name", "code", "type", "varchar", "primaryKey", true),
-			Map.of("name", "photos", "type", "vector")));
+			Map.of("name", "photos", "type", "vector"),
+			Map.of("name", "disabledPhotos", "type", "vector", "enable", false)));
 
 	private final VectorResourceServiceImpl service = new VectorResourceServiceImpl();
 	private final VectorResourceDao vectorResourceDao = mock(VectorResourceDao.class);
@@ -199,6 +200,59 @@ class VectorResourceServiceImplTest {
 		res.setClassName("/NonExistent");
 
 		assertThrows(IllegalArgumentException.class, () -> service.saveAndAttach(res, null, null, "d1"));
+		verifyNoInteractions(vectorResourceDao);
+	}
+
+	@Test
+	void uploadRejectsUndeclaredNonVectorAndDisabledAttributesBeforeTouchingAdapterOrDao() {
+		for (String badAttr : List.of("missing", "code", "disabledPhotos", "p/../../../adapters/evil", "")) {
+			VectorResource res = resource("text");
+			res.setAttrName(badAttr);
+			assertThrows(IllegalArgumentException.class, () -> service.saveAndAttach(res, null, null, "d1"), badAttr);
+		}
+		verifyNoInteractions(adapter);
+		verifyNoInteractions(vectorResourceDao);
+	}
+
+	@Test
+	void batchUploadRejectsUndeclaredOrNonVectorAttributeWithoutEmbeddingOrSaving() {
+		var embeddingService = mock(io.ontomato.dataengine.service.ai.EmbeddingService.class);
+		var retrievalGate = mock(io.ontomato.dataengine.service.vector.VectorRetrievalGate.class);
+		when(retrievalGate.write(eq("d1"), any())).thenAnswer(inv -> ((java.util.function.Supplier<?>) inv.getArgument(1)).get());
+		ReflectionTestUtils.setField(service, "embeddingService", embeddingService);
+		ReflectionTestUtils.setField(service, "retrievalGate", retrievalGate);
+
+		VectorResource bad = resource("text");
+		bad.setAttrName("p/../../../adapters/evil");
+		List<JSONObject> results = service.saveAndAttachAll(List.of(bad), "d1");
+
+		assertEquals(1, results.size());
+		assertEquals(false, results.get(0).getBooleanValue("success"));
+		verifyNoInteractions(embeddingService);
+		verifyNoInteractions(adapter);
+		verifyNoInteractions(vectorResourceDao);
+	}
+
+	@Test
+	void rebuildIndexRequiresDeclaredClassAndVectorAttribute() {
+		service.rebuildIndex("/Product", "photos", "d1");
+		verify(vectorResourceDao).rebuildIndex("/Product", "photos", "d1");
+
+		assertThrows(IllegalArgumentException.class, () -> service.rebuildIndex("/NonExistent", "photos", "d1"));
+		assertThrows(IllegalArgumentException.class, () -> service.rebuildIndex("/Product", "missing", "d1"));
+		assertThrows(IllegalArgumentException.class, () -> service.rebuildIndex("/Product", "code", "d1"));
+		assertThrows(IllegalArgumentException.class, () -> service.rebuildIndex("/Product", "disabledPhotos", "d1"));
+		assertThrows(IllegalArgumentException.class, () -> service.rebuildIndex("/Product", "p/../../../etc", "d1"));
+		verify(vectorResourceDao, never()).rebuildIndex(eq("/NonExistent"), any(), any());
+		verify(vectorResourceDao, never()).rebuildIndex(eq("/Product"), eq("missing"), any());
+		verify(vectorResourceDao, never()).rebuildIndex(eq("/Product"), eq("p/../../../etc"), any());
+	}
+
+	@Test
+	void deleteRejectsUndeclaredAttributeBeforeTouchingAdapterOrDao() {
+		assertThrows(IllegalArgumentException.class,
+				() -> service.deleteAndDetach("/Product", "p/../../../evil", "P1", "idx/old.png", "d1"));
+		verifyNoInteractions(adapter);
 		verifyNoInteractions(vectorResourceDao);
 	}
 
