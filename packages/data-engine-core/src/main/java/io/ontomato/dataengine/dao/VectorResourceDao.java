@@ -166,6 +166,19 @@ public class VectorResourceDao extends BaseDao {
 						+ ")");
 	}
 
+	private Path resourceRoot() {
+		return Paths.get("conf", dirName).toAbsolutePath().normalize();
+	}
+
+	private Path resolveIndexDir(String indexName) {
+		Path root = resourceRoot();
+		Path indexDir = root.resolve(indexName).normalize();
+		if (!root.equals(indexDir.getParent())) {
+			throw new IllegalArgumentException("Vector resource directory escapes resource root: " + indexName);
+		}
+		return indexDir;
+	}
+
 	/**
 	 * Ensure the vector table and its file directory exist (idempotent).
 	 *
@@ -175,7 +188,7 @@ public class VectorResourceDao extends BaseDao {
 	 */
 	public void ensureVectorTable(String className, String attrName, String domainId) {
 		String indexName = generateIndexName(className, attrName, domainId);
-		new File("conf/" + dirName + "/" + indexName).mkdirs();
+		resolveIndexDir(indexName).toFile().mkdirs();
 		ensureTable(indexName);
 	}
 
@@ -206,10 +219,15 @@ public class VectorResourceDao extends BaseDao {
 		}
 
 		String indexName = generateIndexName(vectorResource.getClassName(), vectorResource.getAttrName(), domainId);
-		File dir = new File("conf/" + dirName + "/" + indexName);
-		dir.mkdirs();
+		Path indexDir = resolveIndexDir(indexName);
 		String id = UUID.randomUUID().toString();
-		File file = new File(dir, id + "." + suffix);
+		Path filePath = indexDir.resolve(id + "." + suffix).normalize();
+		if (!indexDir.equals(filePath.getParent())) {
+			throw new IllegalArgumentException("Vector resource file escapes index directory: " + indexName);
+		}
+		File dir = indexDir.toFile();
+		dir.mkdirs();
+		File file = filePath.toFile();
 
 		try {
 			try (FileOutputStream fos = new FileOutputStream(file)) {
@@ -355,7 +373,7 @@ public class VectorResourceDao extends BaseDao {
 	 */
 	public void delete(String className, String attrName, String objectId, String path, String domainId) {
 		String indexName = this.generateIndexName(className, attrName, domainId);
-		Path root = Paths.get("conf", dirName).toAbsolutePath();
+		Path root = resourceRoot();
 		Path indexDir = root.resolve(indexName).normalize();
 		Path file = root.resolve(path).normalize();
 		if (!root.equals(indexDir.getParent()) || !indexDir.equals(file.getParent())) {
@@ -384,7 +402,7 @@ public class VectorResourceDao extends BaseDao {
 		if (cnt == null || cnt == 0) {
 			return;
 		}
-		Path root = Paths.get("conf", dirName).toAbsolutePath();
+		Path root = resourceRoot();
 		Path indexDir = root.resolve(indexName).normalize();
 		List<String> paths = jdbcTemplate.queryForList("SELECT path FROM " + tableName + " WHERE object_id = ?", String.class, objectId);
 		jdbcTemplate.update("DELETE FROM " + tableName + " WHERE object_id = ?", objectId);
@@ -408,7 +426,7 @@ public class VectorResourceDao extends BaseDao {
 	public void update(String className, String attrName, String objectId, String fileId, String content, InputStream is, String domainId) {
 		String indexName = this.generateIndexName(className, attrName, domainId);
 		String path = indexName + "/" + fileId;
-		Path root = Paths.get("conf", dirName).toAbsolutePath();
+		Path root = resourceRoot();
 		Path indexDir = root.resolve(indexName).normalize();
 		Path file = root.resolve(path).normalize();
 		if (!root.equals(indexDir.getParent()) || !indexDir.equals(file.getParent())) {
@@ -445,6 +463,7 @@ public class VectorResourceDao extends BaseDao {
 
 	public void rebuildIndex(String className, String attrName, String domainId) {
 		String indexName = this.generateIndexName(className, attrName, domainId);
+		Path indexDir = resolveIndexDir(indexName);
 		String tableName = quotedTable(indexName);
 
 		log.info(">>>rebuild " + indexName);
@@ -461,7 +480,7 @@ public class VectorResourceDao extends BaseDao {
 				+ "brief_vector vector"
 				+ ")");
 		deleteFilesInDirectory(indexName);
-		new File("conf/" + dirName + "/" + indexName).mkdirs();
+		indexDir.toFile().mkdirs();
 		log.info("<<<rebuild " + indexName);
 	}
 	
@@ -545,7 +564,7 @@ public class VectorResourceDao extends BaseDao {
 			jdbcTemplate.execute("DROP TABLE IF EXISTS " + quotedTable(tableName));
 			forgetVectorIndexes(tableName);
 			deleteFilesInDirectory(tableName);
-			File dir = new File("conf/" + dirName + "/" + tableName);
+			File dir = resolveIndexDir(tableName).toFile();
 			if (dir.isDirectory() && !dir.delete()) {
 				log.warn("Failed to delete vector resource directory: {}", dir.getAbsolutePath());
 			}
@@ -567,7 +586,7 @@ public class VectorResourceDao extends BaseDao {
 
 	/** Delete all files directly under a vector resource directory, keeping the directory itself. */
 	private void deleteFilesInDirectory(String indexName) {
-		File dir = new File("conf/" + dirName + "/" + indexName);
+		File dir = resolveIndexDir(indexName).toFile();
 		if (!dir.isDirectory()) {
 			return;
 		}
@@ -613,9 +632,10 @@ public class VectorResourceDao extends BaseDao {
 	}
 
 	private void clearIndex(String indexName) {
+		Path indexDir = resolveIndexDir(indexName);
 		jdbcTemplate.execute("DROP TABLE IF EXISTS " + quotedTable(indexName));
 		forgetVectorIndexes(indexName);
-		File dir = new File("conf/" + dirName + "/" + indexName);
+		File dir = indexDir.toFile();
 		if (dir.exists()) {
 			File[] files = dir.listFiles();
 			if (files != null) {
