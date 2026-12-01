@@ -1,3 +1,6 @@
+> **5.0 的开发已经搬到 [ontomato-ai/OntoPlato](https://github.com/ontomato-ai/OntoPlato)，新的改动请提到那里。**
+> 本仓库的 `develop` 已停止接收推送；本仓只维护 4.1.x（`stable` 和版本标签）。
+
 <p align="center">
   <img src="docs/assets/logo.svg" alt="Ontomato" width="96">
 </p>
