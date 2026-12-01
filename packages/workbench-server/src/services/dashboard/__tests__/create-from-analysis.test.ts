@@ -73,11 +73,11 @@ it("creates a personal dashboard with a single table card directly from the data
     id: created.cardIds[0],
     name: "Staff count by college",
     query: { kind: "metric", metricId: "candidate", parameters: { year: 2026 } },
-    layout: { colSpan: 12, rowSpan: 1 },
+    layout: { colSpan: 24, rowSpan: 1 },
   });
 });
 
-it("uses a full-width table card when the dataset has more than four columns", async () => {
+it("applies custom dashboard name and keeps full-width table layout for multi-column datasets", async () => {
   mocks.dataset.mockResolvedValue({
     payload: {
       title: "Wide table",

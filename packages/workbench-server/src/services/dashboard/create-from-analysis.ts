@@ -67,13 +67,12 @@ export async function settleDatasetTableCard(
     receiptId: dataset.receiptId,
   });
   const name = (requestedName?.trim() || dataset.title?.trim() || settled.name || dataset.subQuestion).slice(0, 120);
-  const colSpan = dataset.columns.length > 4 ? 24 : 12;
   const card = metricReferenceTableSchema.parse({
     id: randomUUID(),
     name,
     query: { kind: "metric", metricId: settled.metricId, parameters: settled.parameters },
     source: { ...dataset.source, datasetKey: dataset.datasetKey, subQuestion: dataset.subQuestion },
-    layout: { colSpan, rowSpan: 1 },
+    layout: { colSpan: 24, rowSpan: 1 },
   });
   return { card, metricName: settled.name, settlementPath: settled.settlementPath };
 }

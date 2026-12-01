@@ -61,7 +61,7 @@ const emit = defineEmits<{
   "truncation-change": [hint: string | null];
 }>();
 
-defineSlots<{
+const slots = defineSlots<{
   /** Optional actions rendered on the right side of the table footer bar (for example a "View metric" button). */
   "table-footer-actions"?(scope: { rowCount: number; displayedRowCount: number; truncationHint: string | null }): unknown;
 }>();
@@ -226,6 +226,23 @@ const tableFooterText = computed(() => {
   return truncationHint.value ? `${countText} · ${truncationHint.value}` : countText;
 });
 
+const hasTablePager = computed(() =>
+  Boolean(props.pageSize && tableSummary.value.displayedRows > props.pageSize),
+);
+const showCountInFooter = computed(() =>
+  !hasTablePager.value || tableSummary.value.capped || Boolean(truncationHint.value),
+);
+const showFooter = computed(() =>
+  showCountInFooter.value || Boolean(slots["table-footer-actions"]),
+);
+const hasZoomPager = computed(() => tableSummary.value.displayedRows > 50);
+const showCountInZoomFooter = computed(() =>
+  !hasZoomPager.value || tableSummary.value.capped || Boolean(truncationHint.value),
+);
+const showZoomFooter = computed(() =>
+  showCountInZoomFooter.value || Boolean(slots["table-footer-actions"]),
+);
+
 const showInternalToolbar = computed(() =>
   Boolean(props.allowZoom || (props.truncationDisplay === "icon" && truncationHint.value)),
 );
@@ -298,8 +315,8 @@ defineExpose({
               :empty-text="isZh ? '暂无数据' : 'No data'"
             />
           </div>
-          <footer class="sdk-metric-table-footer">
-            <span class="sdk-metric-table-count">{{ tableFooterText }}</span>
+          <footer v-if="showFooter" class="sdk-metric-table-footer" :class="{ 'is-actions-only': !showCountInFooter }">
+            <span v-if="showCountInFooter" class="sdk-metric-table-count">{{ tableFooterText }}</span>
             <div v-if="$slots['table-footer-actions']" class="sdk-metric-table-actions">
               <slot
                 name="table-footer-actions"
@@ -369,8 +386,8 @@ defineExpose({
             wrap
           />
         </div>
-        <footer class="sdk-metric-table-footer">
-          <span class="sdk-metric-table-count">{{ tableFooterText }}</span>
+        <footer v-if="showZoomFooter" class="sdk-metric-table-footer" :class="{ 'is-actions-only': !showCountInZoomFooter }">
+          <span v-if="showCountInZoomFooter" class="sdk-metric-table-count">{{ tableFooterText }}</span>
           <div v-if="$slots['table-footer-actions']" class="sdk-metric-table-actions">
             <slot
               name="table-footer-actions"
@@ -459,11 +476,33 @@ defineExpose({
 }
 
 .sdk-metric-table-body {
+  display: flex;
   flex: 1 1 auto;
+  flex-direction: column;
+  width: 100%;
   min-width: 0;
   min-height: 0;
-  overflow: auto;
+  overflow: hidden;
+  container-type: inline-size;
   padding: var(--spacing-xs, 8px) var(--spacing-sm, 12px) 0;
+}
+
+/* Keep columns visible inside narrow cards (personal workspace / half-width dashboard slots)
+   without forcing horizontal scroll when one column holds long text. */
+.sdk-metric-table-body :deep(.table-preview-table:not(.is-single):not(.is-wrap) .table-preview-cell) {
+  max-width: clamp(110px, 38cqw, 320px);
+}
+
+.sdk-metric-table-body :deep(.table-preview-table.is-two:not(.is-wrap) .table-preview-cell) {
+  max-width: clamp(120px, 55cqw, 480px);
+}
+
+.sdk-metric-table-body :deep(.table-preview-table:not(.is-single):not(.is-wrap) .table-preview-heading) {
+  max-width: clamp(90px, 38cqw, 280px);
+}
+
+.sdk-metric-table-body :deep(.table-preview-table.is-two:not(.is-wrap) .table-preview-heading) {
+  max-width: clamp(90px, 55cqw, 280px);
 }
 
 .sdk-metric-table-footer {
@@ -477,6 +516,10 @@ defineExpose({
   background: var(--el-fill-color-blank, var(--el-bg-color));
   font-size: var(--text-xs, 12px);
   color: var(--el-text-color-secondary);
+}
+
+.sdk-metric-table-footer.is-actions-only {
+  justify-content: flex-end;
 }
 
 .sdk-metric-table-count {
