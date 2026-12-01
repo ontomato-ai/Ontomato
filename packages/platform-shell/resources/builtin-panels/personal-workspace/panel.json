@@ -530,6 +530,7 @@
         "config": {
           "minHeight": "220px",
           "allowZoom": false,
+          "allowArrange": false,
           "tableMaxRows": 500,
           "pageSize": 8,
           "truncationDisplay": "icon"

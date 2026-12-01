@@ -659,7 +659,7 @@ const components: readonly ComponentMetadata[] = [
       result: { results: ["platform:MetricView/Output"], required: true },
     },
     configProps: [
-      "title", "metricOverride", "formats", "sort", "allowZoom", "zoomed", "tableMaxRows", "pageSize",
+      "title", "metricOverride", "formats", "sort", "allowArrange", "allowZoom", "zoomed", "tableMaxRows", "pageSize",
       "truncationDisplay", "minHeight",
     ],
   }),
