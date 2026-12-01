@@ -121,7 +121,7 @@ async function openDashboard() {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
   min-height: 32px; width: auto; height: auto; padding: 6px 12px; margin: 0;
   border: 1px solid transparent; border-radius: var(--radius-sm, 6px);
-  background: var(--el-fill-color-light); color: var(--el-text-color-regular); font-size: 12px; line-height: 18px; cursor: pointer;
+  background: var(--el-fill-color-light); color: var(--el-text-color-regular); font-size: 12px; font-weight: 400; line-height: 18px; cursor: pointer;
   transition: background-color .15s, color .15s, border-color .15s;
 }
 .sdk-result-action-buttons > button:hover:not(:disabled), .sdk-result-action-buttons :deep(.el-button:hover:not(:disabled)) { background: var(--el-color-primary-light-9); border-color: var(--el-color-primary-light-7); color: var(--el-color-primary); }
