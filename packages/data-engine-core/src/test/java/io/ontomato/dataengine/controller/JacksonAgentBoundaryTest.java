@@ -192,6 +192,43 @@ class JacksonAgentBoundaryTest {
   }
 
   @Test
+  void httpDatasetSettlementReusesParameterlessMetric() throws Exception {
+    var authorization = mock(QueryAccessService.class);
+    var user = new QueryAccessService.GrantUser("reader", "domain-a");
+    var access = new QueryAccessService.Access(user, null, null, null, null);
+    when(authorization.access(any())).thenReturn(access);
+    var metrics = mock(MetricViewService.class);
+    var ontology = mock(OntologyQueryService.class);
+    var generation = mock(OntologyGenerationService.class);
+    var metric = boundaryMetric();
+    metric.getFunction().setParameters(null);
+    when(ontology.metric(eq("metric-1"), eq("revision-1"), any())).thenReturn(metric);
+    when(generation.executionAccess("domain-a")).thenReturn(access);
+    when(metrics.appendBinding(eq("metric-1"), any(), eq("domain-a"))).thenReturn(metric);
+    var settlement = new MetricSettlementService(metrics, ontology, generation,
+        new SubjectValueResolver(mock(SubjectAttributeLookup.class)));
+    var sessions = mock(BackendSessionEntrance.class);
+    when(sessions.beginNewSession(any())).thenReturn("settlement-session");
+    var controller = new MetricSettlementController(mock(WorkbenchServiceAuthentication.class),
+        authorization, settlement, sessions);
+    var mvc = MockMvcBuilders.standaloneSetup(controller)
+        .setControllerAdvice(new OntologyAgentErrors((language, key) -> key))
+        .setMessageConverters(new MappingJackson2HttpMessageConverter()).build();
+    var response = mvc.perform(post("/ontology/ai/metrics/settle-from-dataset")
+        .contentType(MediaType.APPLICATION_JSON).content("""
+            {"question":"Regional sales in 2026","recipe":{"kind":"metric","metricId":"metric-1",
+              "revision":"revision-1","parameters":{}}}
+            """))
+        .andExpect(status().isOk()).andReturn().getResponse();
+    var result = JSON.parseObject(response.getContentAsString());
+    assertEquals("metric-1", result.getString("metricId"));
+    var binding = org.mockito.ArgumentCaptor.forClass(MetricViewBinding.class);
+    verify(metrics).appendBinding(eq("metric-1"), binding.capture(), eq("domain-a"));
+    assertTrue(binding.getValue().getParameters().isEmpty());
+    verify(sessions).endSession("settlement-session");
+  }
+
+  @Test
   void httpMetricParameterTextsAreParsedAfterJacksonBinding() throws Exception {
     var authorization = mock(QueryAccessService.class);
     var user = new QueryAccessService.GrantUser("reader", "domain-a");

@@ -10,7 +10,7 @@ export interface MarkdownLink {
 }
 
 /** Links parsed from a text in the product Markdown, in document order. */
-export function markdownLinks(source: string): MarkdownLink[] {
+export function markdownLinks(source: string, options: { includeImages?: boolean } = {}): MarkdownLink[] {
   const links: MarkdownLink[] = [];
   function visit(value: unknown) {
     if (Array.isArray(value)) {
@@ -21,6 +21,10 @@ export function markdownLinks(source: string): MarkdownLink[] {
     if (value.type === "link" && "href" in value && typeof value.href === "string") {
       const text = "text" in value && typeof value.text === "string" ? value.text.trim() : "";
       links.push({ href: value.href, text });
+    }
+    if (options.includeImages && value.type === "image" && "src" in value && typeof value.src === "string") {
+      const text = "alt" in value && typeof value.alt === "string" ? value.alt.trim() : "";
+      links.push({ href: value.src, text });
     }
     Object.values(value).forEach(visit);
   }

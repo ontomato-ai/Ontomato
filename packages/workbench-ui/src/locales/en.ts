@@ -10,12 +10,14 @@ export default {
     "dashboard": "Create dashboard",
     "ppt": "Create PPT",
     "pdf": "Download PDF",
-    "openDashboard": "Open dashboard",
+    "openDashboard": "View dashboard",
     "dashboardName": "Analysis dashboard",
     "submitting": "Submitting…",
     "requestFailed": "Could not start this action. Please try again.",
-    "dashboardRequest": "Create a saved dashboard from the verified data and charts in this result: {source}. Preserve its scope and sources, and return a link to the saved dashboard.",
-    "pptRequest": "Turn this report into a downloadable PowerPoint presentation, preserving its evidence and scope: {source}. Return a link to the generated .pptx file."
+    "pptRequest": "Turn this report into a downloadable PowerPoint presentation, preserving its evidence and scope: {source}. Return a link to the generated .pptx file.",
+    "dashboardSaved": "Saved to your dashboards.",
+    "dashboardNeedsData": "This reply has no data to save. Query data first.",
+    "openDashboardFailed": "The dashboard was saved, but could not be opened. Open it from the dashboard page.",
 },
   skills: {
     diagnostics: {

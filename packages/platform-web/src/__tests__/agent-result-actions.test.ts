@@ -15,28 +15,45 @@ const file = (path: string, runId = "r", seq = 1): RuntimeArtifact => ({
 });
 const artifacts = [file("outputs/reports/first.md"), file("outputs/reports/other.md", "newer", 9), file("outputs/reports/draft.md", "r", 8)];
 function setup(request = vi.fn().mockResolvedValue(undefined)) {
+  const navigate = vi.fn().mockResolvedValue(undefined);
+  const entryMenu = { value: { panelUses: [{ panelId: "builtin-product-dashboards", path: "/applications/example/boards" }] } };
   const wrapper = mount(AgentResultActions, {
     props: { scope, artifacts, busy: false, pdfOperation: true, dashboardOperation: true, request },
     global: {
       plugins: [createI18n({ legacy: false, locale: "en", messages: { en } })],
-      provide: { [panelContextKey as symbol]: { navigate: vi.fn() } },
+      provide: { [panelContextKey as symbol]: { navigate, entryMenu } },
       stubs: { OperationButton: { name: "OperationButton", props: ["operation", "parameters", "label", "disabled"], template: '<button :disabled="disabled">{{label}}</button>' } },
     },
   });
-  return { wrapper, request };
+  return { wrapper, request, navigate, entryMenu };
 }
 
 describe("reply delivery actions", () => {
   it("uses the referenced report from this session and turn, excluding unpublished drafts and newer answers", () => {
     expect(replyResultFiles(scope, artifacts).report?.id).toBe("outputs/reports/first.md");
     expect(replyResultFiles({ ...scope, sessionId: "other" }, artifacts).report).toBeNull();
-    expect(replyResultFiles({ ...scope, text: "Hello" }, artifacts)).toEqual({ report: null, hasData: false });
+    expect(replyResultFiles({ ...scope, text: "Hello" }, artifacts).data).toEqual([]);
   });
   it("decodes file links without treating plain text paths or other sessions as result files", () => {
     const encoded = { ...scope, text: "[Report](outputs/report%20summary.md) outputs/draft.md" };
     expect(replyResultPaths(encoded.text)).toEqual(["outputs/report summary.md"]);
     expect(replyResultFiles(encoded, [file("outputs/report summary.md"), file("outputs/draft.md")]).report?.path)
       .toBe("outputs/report summary.md");
+  });
+  it("recognizes inline dataset and chart results while excluding code examples", () => {
+    expect(replyResultPaths("![Data](outputs/a.dataset.json) ![Chart](outputs/b.chart.json)\n```md\n![Draft](outputs/draft.chart.json)\n```"))
+      .toEqual(["outputs/a.dataset.json", "outputs/b.chart.json"]);
+  });
+  it("accepts delegated artifacts resolved for the answer while excluding unrelated run artifacts", async () => {
+    const { wrapper } = setup();
+    const delegated = file("outputs/agents/task/result.dataset.json", "child-run");
+    const answer = { ...scope, text: "![Data](outputs/agents/task/result.dataset.json)" };
+    expect(replyResultFiles(answer, [delegated]).data).toEqual([]);
+    await wrapper.setProps({ scope: answer, artifacts: [], loadArtifacts: vi.fn().mockResolvedValue([delegated]) });
+    await flushPromises();
+    expect(wrapper.findComponent({ name: "OperationButton" }).props("parameters"))
+      .toEqual({ artifactId: delegated.id, name: "Analysis dashboard" });
+    wrapper.unmount();
   });
   it("passes the original report to PDF/dashboard operations and to the PPT request", async () => {
     const { wrapper, request } = setup();
@@ -83,6 +100,31 @@ describe("reply delivery actions", () => {
     await flushPromises();
     expect(loadArtifacts).toHaveBeenCalledTimes(1);
     expect(wrapper.findAllComponents({ name: "OperationButton" })).toHaveLength(2);
+    wrapper.unmount();
+  });
+  it("saves query datasets through the registered operation and opens the saved board in the application's page", async () => {
+    const { wrapper, request, navigate } = setup();
+    const a = file("outputs/first.dataset.json"), b = file("outputs/second.dataset.json");
+    await wrapper.setProps({ scope: { ...scope, text: "[A](outputs/first.dataset.json) [B](outputs/second.dataset.json)" }, artifacts: [a, b] });
+    const operation = wrapper.findComponent({ name: "OperationButton" });
+    expect(operation.props("operation")).toBe("createReportDashboard");
+    expect(operation.props("parameters")).toMatchObject({ artifactId: a.id, relatedArtifactIds: [b.id] });
+    operation.vm.$emit("done", { kind: "success", data: { id: "saved-board", name: "Saved" } });
+    await flushPromises();
+    expect(wrapper.findComponent({ name: "OperationButton" }).exists()).toBe(false);
+    await wrapper.findAll("button")[0]!.trigger("click");
+    expect(navigate).toHaveBeenCalledWith("/applications/example/boards?dashboardId=saved-board");
+    expect(request).not.toHaveBeenCalled();
+    await wrapper.setProps({ scope: { ...scope, sessionId: "other" } });
+    expect(wrapper.findAll("button")[0]!.attributes("disabled")).toBeDefined();
+    wrapper.unmount();
+  });
+  it("does not turn a reply without data into a chat-only dashboard request", async () => {
+    const { wrapper, request } = setup();
+    await wrapper.setProps({ scope: { ...scope, text: "No data is available." }, artifacts: [] });
+    await wrapper.findAll("button")[0]!.trigger("click");
+    expect(wrapper.findAll("button")[0]!.attributes("disabled")).toBeDefined();
+    expect(request).not.toHaveBeenCalled();
     wrapper.unmount();
   });
   it("prevents duplicate requests and restores the action after a failed submission", async () => {

@@ -271,7 +271,7 @@ export async function sendSessionMessage(host: PanelOperationHost, target: Panel
 }
 
 const reportInputSchema = z.object({ artifactId: runtimeIdSchema }).strict();
-const createReportDashboardInputSchema = reportDashboardInputSchema.extend(reportInputSchema.shape);
+const createReportDashboardInputSchema = reportDashboardInputSchema.extend({ ...reportInputSchema.shape, relatedArtifactIds: z.array(runtimeIdSchema).max(50).optional() });
 
 function refusedSessionWrite(error: unknown, code: string): SinglePanelOperationOutcome {
   if (!(error instanceof HttpError) || error.status < 400 || error.status >= 500) throw error;
@@ -333,10 +333,10 @@ export const agentSessionServerOperations: readonly PanelServerOperation[] = [
     async execute({ executor: { owner, credentials } }: PanelOperationHost, target: PanelOperationTarget,
       input: Record<string, unknown>): Promise<SinglePanelOperationOutcome> {
       const { primaryKey: sessionId } = sessionTargetSchema.parse(target);
-      const { artifactId, name } = createReportDashboardInputSchema.parse(input);
-      const { createDashboardFromReport } = await import("../assistant/report-actions");
+      const { artifactId, name, relatedArtifactIds = [] } = createReportDashboardInputSchema.parse(input);
+      const { createDashboardFromResults } = await import("../assistant/report-actions");
       try {
-        const data = await createDashboardFromReport(sessionId, artifactId, name, owner, credentials);
+        const data = await createDashboardFromResults(sessionId, [artifactId, ...relatedArtifactIds], name, owner, credentials);
         const created = { objectType: DASHBOARD, primaryKey: data.id };
         return { kind: "success", data, created, affected: { objectTypes: [DASHBOARD], objects: [created] } };
       } catch (error) {

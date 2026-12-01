@@ -33,14 +33,24 @@ watch([() => props.scope.sessionId, () => props.scope.runId, () => props.scope.t
     // Artifact admission failures leave delivery actions unavailable; the file card retains its own read state.
   }
 }, { immediate: true });
-const files = computed(() => replyResultFiles(props.scope, [...props.artifacts, ...loaded.value]));
+const files = computed(() => replyResultFiles(props.scope, props.artifacts, loaded.value));
 const pending = ref(false);
 const failure = ref("");
 const dashboardId = ref<string | null>(null);
+const dashboardSources = computed(() => files.value.report ? [files.value.report] : files.value.data);
+const dashboardParameters = computed(() => ({
+  artifactId: dashboardSources.value[0]?.id,
+  ...(dashboardSources.value.length > 1 ? { relatedArtifactIds: dashboardSources.value.slice(1).map(file => file.id) } : {}),
+  name: t("conversationResults.dashboardName"),
+}));
+watch([() => props.scope.sessionId, () => props.scope.runId, () => props.scope.messageId], () => {
+  dashboardId.value = null;
+  failure.value = "";
+});
 const visible = computed(() => Boolean(props.scope.sessionId && props.scope.text.trim()));
 const disabled = computed(() => props.busy || pending.value);
 
-async function request(kind: "ppt" | "dashboard" | "pdf") {
+async function request(kind: "ppt" | "pdf") {
   if (disabled.value) return;
   pending.value = true;
   failure.value = "";
@@ -58,16 +68,32 @@ function dashboardCreated(outcome: OperationOutcome) {
   if (outcome.kind === "success" && outcome.data && typeof outcome.data === "object"
       && "id" in outcome.data && typeof outcome.data.id === "string") dashboardId.value = outcome.data.id;
 }
+async function openDashboard() {
+  if (!dashboardId.value) return;
+  const entry = panel.entryMenu?.value?.panelUses.find(entry => "panelId" in entry && entry.panelId === "builtin-product-dashboards");
+  const path = entry?.path ?? "/dashboards";
+  const [base, query = ""] = path.split("?");
+  const params = new URLSearchParams(query);
+  params.set("dashboardId", dashboardId.value);
+  try {
+    await panel.navigate(`${base}?${params}`);
+  } catch {
+    failure.value = t("conversationResults.openDashboardFailed");
+  }
+}
 </script>
 
 <template>
   <div v-if="visible" class="sdk-result-actions">
     <div class="sdk-result-action-buttons" role="group" :aria-label="t('conversationResults.actions')">
-      <OperationButton v-if="files.report && dashboardOperation" :key="`dashboard-${files.report.id}`"
+      <button v-if="dashboardId" type="button" @click="openDashboard">
+        <component :is="appIcon('dashboards')" :size="14" />{{ t('conversationResults.openDashboard') }}
+      </button>
+      <OperationButton v-else-if="dashboardSources.length && dashboardOperation" :key="`dashboard-${dashboardSources[0]!.id}`"
         operation="createReportDashboard" :label="t('conversationResults.dashboard')" icon="dashboards" size="small"
-        :disabled="disabled" :parameters="{ artifactId: files.report.id, name: t('conversationResults.dashboardName') }"
+        :disabled="disabled" :parameters="dashboardParameters"
         :notify-success="false" @done="dashboardCreated" />
-      <button v-else type="button" :disabled="disabled" @click="request('dashboard')">
+      <button v-else type="button" disabled :title="t('conversationResults.dashboardNeedsData')">
         <component :is="appIcon('dashboards')" :size="14" />{{ t('conversationResults.dashboard') }}
       </button>
       <button type="button" :disabled="disabled" @click="request('ppt')">
@@ -79,10 +105,8 @@ function dashboardCreated(outcome: OperationOutcome) {
       <button v-else type="button" :disabled="disabled" @click="request('pdf')">
         <component :is="appIcon('download')" :size="14" />{{ t('conversationResults.generatePdf') }}
       </button>
-      <button v-if="dashboardId" type="button" @click="panel.navigate(`/dashboards?dashboardId=${encodeURIComponent(dashboardId)}`)">
-        {{ t('conversationResults.openDashboard') }}
-      </button>
     </div>
+    <span v-if="dashboardId" role="status" aria-live="polite">{{ t('conversationResults.dashboardSaved') }}</span>
     <span v-if="pending" role="status" aria-live="polite">{{ t('conversationResults.submitting') }}</span>
     <span v-if="failure" class="failure" role="alert">{{ failure }}</span>
   </div>

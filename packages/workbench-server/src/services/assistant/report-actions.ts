@@ -47,23 +47,44 @@ export async function createDashboardFromReport(
 ) {
   if (credentials.executionKind === "preview")
     throw new HttpError(422, PREVIEW_WRITE_MESSAGE, PREVIEW_WRITE_FORBIDDEN);
-  const { artifact, markdown } = await readReport(sessionId, artifactId, owner);
-  const nodes = parseProductMarkdown(markdown);
-  const paths = new Set([
-    ...nodesOfType<LinkNode>(nodes, "link").map(node => node.href),
-    ...nodesOfType<ImageNode>(nodes, "image").map(node => node.src),
-  ].map(path => {
-    if (path.startsWith("outputs/")) return posix.normalize(path);
-    if (path.startsWith("./") || path.startsWith("../")) return posix.join(posix.dirname(artifact.path), path);
-    return "";
-  }).filter(path => /^outputs\/.*\.(?:chart|dataset)\.json$/.test(path)));
-  if (!paths.size) throw new HttpError(422, "The report does not reference charts or datasets", "REPORT_NO_DASHBOARD_SOURCES");
+  return createDashboardFromResults(sessionId, [artifactId], name, owner, credentials);
+}
+
+export async function createDashboardFromResults(
+  sessionId: string, artifactIds: string[], name: string, owner: AssistantOwner, credentials: AssistantCredentials,
+) {
+  if (credentials.executionKind === "preview")
+    throw new HttpError(422, PREVIEW_WRITE_MESSAGE, PREVIEW_WRITE_FORBIDDEN);
+  const sources = new Map<string, Awaited<ReturnType<typeof assistantService.artifact>>>();
+  for (const id of new Set(artifactIds)) {
+    const artifact = await assistantService.artifact(sessionId, id, owner);
+    if (!artifact.path.startsWith("outputs/") || !/\.(?:md|dataset\.json|chart\.json)$/i.test(artifact.path))
+      throw new HttpError(422, "Choose a result report, dataset or chart", "INVALID_DASHBOARD_SOURCE");
+    if (!/\.md$/i.test(artifact.path)) {
+      sources.set(artifact.id, artifact);
+      continue;
+    }
+    const { markdown } = await readReport(sessionId, id, owner);
+    const nodes = parseProductMarkdown(markdown);
+    const paths = new Set([
+      ...nodesOfType<LinkNode>(nodes, "link").map(node => node.href),
+      ...nodesOfType<ImageNode>(nodes, "image").map(node => node.src),
+    ].map(path => {
+      if (path.startsWith("outputs/")) return posix.normalize(path);
+      if (path.startsWith("./") || path.startsWith("../")) return posix.join(posix.dirname(artifact.path), path);
+      return "";
+    }).filter(path => /^outputs\/.*\.(?:chart|dataset)\.json$/.test(path)));
+    for (const path of paths) {
+      const { artifact: source } = await assistantService.resolve(sessionId, artifact.runId, path, owner);
+      if (!source) throw new HttpError(404, `Report source unavailable: ${path}`);
+      sources.set(source.id, source);
+    }
+  }
+  if (!sources.size) throw new HttpError(422, "The result does not reference charts or datasets", "REPORT_NO_DASHBOARD_SOURCES");
 
   const groups: DashboardGroup[] = [];
   const datasetIds: string[] = [];
-  for (const path of paths) {
-    const { artifact: source } = await assistantService.resolve(sessionId, artifact.runId, path, owner);
-    if (!source) throw new HttpError(404, `Report source unavailable: ${path}`);
+  for (const source of sources.values()) {
     if (source.path.endsWith(".dataset.json")) {
       datasetIds.push(source.id);
       continue;
@@ -91,6 +112,6 @@ export async function createDashboardFromReport(
     groups.push(...(await planReferenceDashboard(datasets, client)).groups);
   }
   await validatePersonalDashboardMetrics(groups, client);
-  const board = await createDashboard({ ownerId: owner.userId, domainId: owner.domainId, source: { sessionId }, name, groups });
+  const board = await createDashboard({ ownerId: owner.userId, domainId: owner.domainId, source: { sessionId, artifactId: artifactIds[0] }, name, groups });
   return { id: board.id, name: board.name };
 }

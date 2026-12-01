@@ -150,7 +150,8 @@ public class MetricSettlementService {
     // A dataset carries execution values; recover the declaration before storing a new binding.
     JSONObject parameters = bindingId == null ? copy(supplied)
         : copy(MetricViewBindings.binding(metric, bindingId).getParameters());
-    for (var definition : metric.getFunction().getParameters()) {
+    for (var definition : metric.getFunction().getParameters() == null
+        ? List.<Parameter>of() : metric.getFunction().getParameters()) {
       if (definition.getValue() instanceof String text && SubjectReference.parse(text) != null)
         parameters.put(definition.getName(), text);
     }
