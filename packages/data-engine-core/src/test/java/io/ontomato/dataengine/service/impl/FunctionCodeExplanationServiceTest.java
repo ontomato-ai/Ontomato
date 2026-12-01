@@ -249,6 +249,67 @@ class FunctionCodeExplanationServiceTest {
     verifyNoInteractions(generations);
   }
 
+  @Test
+  void explainRetriesOnceOnTruncatedJsonAndSucceeds() throws Exception {
+    when(languages.get("en", "lang")).thenReturn("English");
+    var valid = JSONObject.of("segs", JSONArray.of(JSONObject.of("id", "s1", "file", "main.py",
+        "kind", "COMPUTE", "title", "Compute", "narrative", "Compute",
+        "codeRange", JSONObject.of("start", 1, "end", 1))), "operations", new JSONArray(),
+        "negativeEffect", "", "outputColumns", JSONArray.of(column("avg", "salary")));
+    when(runtime.chat(eq(owner.domainId()), anyString(), anyString(), anyString(), isNull(), isNull()))
+        .thenReturn("{\"segs\": [{\"id\": \"s1\"", valid.toJSONString());
+
+    var function = new Function();
+    function.setOperation(Function.OPERATION_READ);
+    function.setDomainId(owner.domainId());
+    function.setFiles(FILES);
+    function.setParameters(List.of());
+
+    var accepted = explanations.explainFunction(function, "en");
+    assertEquals(List.of("avg"), QuerySourceAnalysis.outputKeys(accepted.sourceAnalysis()));
+    verify(runtime, times(2)).chat(eq(owner.domainId()), anyString(), anyString(), anyString(), isNull(), isNull());
+  }
+
+  @Test
+  void oneShotRetriesOnceOnTruncatedJsonAndSucceeds() throws Exception {
+    var executed = new ExecutedQuery(dsl(), QuerySourceAnalysis.fromDsl(dsl(), SCHEMA));
+    when(runtime.chat(eq(owner.domainId()), eq("corr-retry"), anyString(), anyString(), isNull(), isNull(), eq(true)))
+        .thenReturn("{\"outputColumns\": [{\"key\": \"avg\"", columns("avg"));
+
+    var graph = explanations.explainOneShotColumns(FILES, List.of(executed), Set.of("avg"),
+        null, owner.domainId(), "corr-retry", "en");
+    assertEquals(List.of("avg"), QuerySourceAnalysis.outputKeys(graph));
+    verify(runtime, times(2)).chat(eq(owner.domainId()), eq("corr-retry"), anyString(), anyString(), isNull(), isNull(), eq(true));
+  }
+
+  @Test
+  void acceptVerifiedReadSourceAnalysisEnforcesSchemaAndReadinessGate() throws Exception {
+    var graph = FunctionPackage.toSourceAnalysis(
+        JSONArray.of(column("avg", "salary")), JSONObject.of("avg", "Mean salary"), SCHEMA);
+    String hash = FunctionPackage.hash(FunctionPackage.accept(FILES, List.of(), "en"));
+    when(generations.recordAcceptedExplanation(eq(owner), eq(hash), eq(Function.EXPLANATION_VERSION), any()))
+        .thenReturn("verified-ref");
+
+    var accepted = explanations.acceptVerifiedReadSourceAnalysis(
+        FILES, List.of(), graph, JSONObject.of("avg", "Average Salary"), owner, "en");
+    assertEquals("verified-ref", accepted.explanationRef());
+    assertNull(accepted.codeSegments());
+    assertNotNull(accepted.businessMeaning());
+    assertEquals("Average Salary", FunctionPackage.extractLabels(accepted.sourceAnalysis()).getString("avg"));
+
+    var unknownFieldGraph = JSONObject.of(
+        "schema", "ontomato.query-subgraph.v1",
+        "nodes", JSONArray.of(
+            JSONObject.of("id", "c:Employee", "kind", "class", "className", "Employee", "label", "Employee"),
+            JSONObject.of("id", "a:Employee.missing", "kind", "attribute", "className", "Employee", "attrName", "missing", "label", "missing"),
+            JSONObject.of("id", "o:avg", "kind", "output", "key", "avg", "label", "avg")),
+        "edges", JSONArray.of(
+            JSONObject.of("id", "e1", "kind", "contains", "source", "c:Employee", "target", "a:Employee.missing"),
+            JSONObject.of("id", "e2", "kind", "dependency", "source", "a:Employee.missing", "target", "o:avg", "role", "value")));
+    assertThrows(IllegalArgumentException.class, () -> explanations.acceptVerifiedReadSourceAnalysis(
+        FILES, List.of(), unknownFieldGraph, JSONObject.of("avg", "Average Salary"), owner, "en"));
+  }
+
   private static String columns(String key) {
     return JSONObject.of("outputColumns", JSONArray.of(column(key, "salary"))).toJSONString();
   }

@@ -4,7 +4,7 @@ import { prepareChartImport } from "../charts/import";
 import { validateDashboardChartDrawing, validatePersonalDashboardMetrics } from "./validation";
 import { randomUUID } from "node:crypto";
 
-import type { DashboardAddChartFile, DashboardAddArtifact } from "@ontomato/contracts/dashboard-artifacts";
+import type { DashboardAddChartFile, DashboardAddDataset } from "@ontomato/contracts/dashboard-artifacts";
 import { HttpError } from "../../utils/errors";
 import { transaction } from "../../infrastructure/postgres-transaction";
 import {
@@ -14,8 +14,7 @@ import {
   requireDashboardId,
   requireGroupId,
 } from "./access";
-import { resolveDashboardDatasets } from "./create-from-analysis";
-import { planReferenceDashboard } from "./reference-planning";
+import { resolveDashboardDatasets, settleDatasetTableCard } from "./create-from-analysis";
 import { DashboardMetricClient } from "./metric-client";
 import { dashboardChartFileSchema, dashboardReplaceLayoutSchema } from "@ontomato/contracts/dashboard";
 import type { AssistantCredentials } from "../../platform/agent-runtime/runtime";
@@ -72,6 +71,7 @@ export async function createDashboardDimension(
     title: groupTitle,
     charts: [],
     metrics: [],
+    tables: [],
   };
   const insertIndex = typeof body?.insertIndex === "number" && Number.isInteger(body.insertIndex)
     ? Math.max(0, Math.min(body.insertIndex, detail.groups.length))
@@ -80,20 +80,25 @@ export async function createDashboardDimension(
   await saveDashboard(ownerId, domainId, detail);
   return { id: group.id, title: group.title };
 }
-export async function addDashboardChart(
-  ownerId: string, domainId: string, body: DashboardAddArtifact, credentials: AssistantCredentials,
+export async function addDashboardDataset(
+  ownerId: string, domainId: string, body: DashboardAddDataset, credentials: AssistantCredentials,
 ) {
-  const { dashboardId, groupId, sessionId, datasetArtifactId } = body;
+  const { dashboardId, groupId, sessionId, datasetArtifactId, name } = body;
   const detail = ensureDashboard(ownerId, await getDashboard(ownerId, domainId, dashboardId));
   const group = findGroup(detail, groupId);
   const { datasets } = await resolveDashboardDatasets(sessionId, [datasetArtifactId], { userId: ownerId, domainId });
-  const planned = await planReferenceDashboard(datasets, new DashboardMetricClient(domainId, credentials));
-  const charts = planned.groups.flatMap(item => item.charts);
-  const metrics = planned.groups.flatMap(item => item.metrics);
-  group.charts.push(...charts);
-  group.metrics.push(...metrics);
+  const client = new DashboardMetricClient(domainId, credentials);
+  const { card, settlementPath } = await settleDatasetTableCard(datasets[0]!, client, name);
+  await validatePersonalDashboardMetrics([{ ...group, charts: [], metrics: [], tables: [card] }], client);
+  group.tables = [...(group.tables ?? []), card];
   await saveDashboard(ownerId, domainId, detail);
-  return { cardIds: [...charts, ...metrics].map(card => card.id) };
+  return {
+    id: detail.id,
+    name: detail.name,
+    groupId: group.id,
+    cardIds: [card.id],
+    ...(settlementPath ? { settlementPath } : {}),
+  };
 }
 
 export async function renameDashboard(
@@ -244,6 +249,14 @@ export async function applyDashboardDraftPatch(
           ...(typeof nextName === "string" && nextName.trim() ? { name: nextName.trim() } : {}),
         };
       }),
+      tables: (group.tables ?? []).map((card) => {
+        const override = lookupKey(itemOverrides, card.id);
+        const nextName = lookupKey(itemRenames, card.id) ?? override?.title;
+        return {
+          ...card,
+          ...(typeof nextName === "string" && nextName.trim() ? { name: nextName.trim() } : {}),
+        };
+      }),
     }))), trimmedName);
 }
 
@@ -261,6 +274,7 @@ export async function replaceDashboardLayout(
   await saveLayout(ownerId, domainId, body.id, detail => {
     const charts = new Map(detail.groups.flatMap(group => group.charts).map(card => [card.id, card]));
     const metrics = new Map(detail.groups.flatMap(group => group.metrics).map(card => [card.id, card]));
+    const tables = new Map(detail.groups.flatMap(group => group.tables ?? []).map(card => [card.id, card]));
     return Promise.all(body.groups.map(async group => ({
       id: group.id, title: group.title,
       charts: await Promise.all(group.charts.map(async patch => {
@@ -272,6 +286,11 @@ export async function replaceDashboardLayout(
       })),
       metrics: group.metrics.map(patch => {
         const card = metrics.get(patch.id);
+        if (!card) throw new HttpError(400, "Layout can only contain saved cards", "INVALID_REQUEST");
+        return { ...card, ...patch };
+      }),
+      tables: (group.tables ?? []).map(patch => {
+        const card = tables.get(patch.id);
         if (!card) throw new HttpError(400, "Layout can only contain saved cards", "INVALID_REQUEST");
         return { ...card, ...patch };
       }),
@@ -332,7 +351,9 @@ export async function renameDashboardCard(
   if (!name) throw new HttpError(400, "name is required", "INVALID_REQUEST");
   let found = false;
   for (const group of detail.groups) {
-    const card = group.charts.find(item => item.id === cardId) ?? group.metrics.find(item => item.id === cardId);
+    const card = group.charts.find(item => item.id === cardId)
+      ?? group.metrics.find(item => item.id === cardId)
+      ?? (group.tables ?? []).find(item => item.id === cardId);
     if (card) {
       card.name = name;
       found = true;
@@ -343,7 +364,7 @@ export async function renameDashboardCard(
   await saveDashboard(ownerId, domainId, detail);
 }
 
-/** Delete either a chart card or a metric card on an owned dashboard, enforcing chart-source reference protection. */
+/** Delete a chart, metric, or table card on an owned dashboard, enforcing chart-source reference protection. */
 export async function deleteDashboardCard(
   ownerId: string,
   domainId: string,
@@ -352,13 +373,16 @@ export async function deleteDashboardCard(
   const cardId = String(input.cardId || "").trim();
   await saveLayout(ownerId, domainId, requireDashboardId(input.dashboardId), detail => {
     const exists = detail.groups.some(group =>
-      group.charts.some(card => card.id === cardId) || group.metrics.some(card => card.id === cardId),
+      group.charts.some(card => card.id === cardId)
+      || group.metrics.some(card => card.id === cardId)
+      || (group.tables ?? []).some(card => card.id === cardId),
     );
     if (!exists) throw new HttpError(404, "Card not found", "NOT_FOUND");
     return detail.groups.map(group => ({
       ...group,
       charts: group.charts.filter(card => card.id !== cardId),
       metrics: group.metrics.filter(card => card.id !== cardId),
+      tables: (group.tables ?? []).filter(card => card.id !== cardId),
     }));
   });
 }
@@ -375,7 +399,7 @@ export async function addDashboardChartFile(ownerId:string,domainId:string,body:
   const name=body.title??prepared.file.name.replace(/\.chart\.json$/,"");
   const card:MetricReferenceChartEntry={id:randomUUID(),name,query:prepared.query,chartFile:prepared.file,layout:{colSpan:12,rowSpan:1},source:prepared.source};
   if(!detail){
-    group={id:randomUUID(),title:prepared.metric.name,charts:[card],metrics:[]};
+    group={id:randomUUID(),title:prepared.metric.name,charts:[card],metrics:[],tables:[]};
     await validatePersonalDashboardMetrics([group],new DashboardMetricClient(domainId,credentials));
     detail=await createDashboard({ownerId,domainId,name:(body.target as {name:string}).name,groups:[group]});
   }else{

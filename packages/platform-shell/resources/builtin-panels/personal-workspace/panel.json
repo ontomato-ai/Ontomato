@@ -440,7 +440,8 @@
           "sectionField": "kind",
           "sectionOrder": [
             "metric",
-            "chart"
+            "chart",
+            "table"
           ],
           "colSpanField": "colSpan",
           "rowSpanField": "rowSpan",
@@ -452,7 +453,8 @@
           "itemSurface": "section",
           "itemHeaderDivider": {
             "metric": "none",
-            "chart": "line"
+            "chart": "line",
+            "table": "line"
           },
           "emptyText": "empty.dashboardCards"
         },
@@ -515,6 +517,26 @@
         "name": "Preview chart card",
         "description": "Thumbnail chart rendered inside each followed chart preview cell.",
         "id": "builtin-product-pw10a000-4e3b-4000-8000-000000000023"
+      },
+      "previewTableCard": {
+        "component": "MetricTable",
+        "type": "platform:DashboardCard",
+        "target": {
+          "fromSlot": true
+        },
+        "data": {
+          "result": "result"
+        },
+        "config": {
+          "minHeight": "220px",
+          "allowZoom": false,
+          "tableMaxRows": 500,
+          "pageSize": 8,
+          "truncationDisplay": "icon"
+        },
+        "name": "Preview table card",
+        "description": "Data table rendered inside each followed table preview cell.",
+        "id": "builtin-product-pw10a000-4e3b-4000-8000-000000000025"
       },
       "scheduledTasks": {
         "component": "ScheduledTaskSummaryList",
@@ -844,6 +866,23 @@
         "name": "Selected chart preview",
         "description": "Interactive chart preview for the selected dashboard chart card.",
         "id": "builtin-product-pw10a000-4e3b-4000-8000-000000000021"
+      },
+      "cardTablePreview": {
+        "component": "MetricTable",
+        "target": "selectedCard",
+        "data": {
+          "result": "result"
+        },
+        "config": {
+          "minHeight": "320px",
+          "allowZoom": true,
+          "tableMaxRows": 500,
+          "pageSize": 20,
+          "truncationDisplay": "inline"
+        },
+        "name": "Selected table preview",
+        "description": "Interactive table preview for the selected dashboard table card.",
+        "id": "builtin-product-pw10a000-4e3b-4000-8000-000000000026"
       },
       "cardMetricSource": {
         "component": "ObjectSummary",

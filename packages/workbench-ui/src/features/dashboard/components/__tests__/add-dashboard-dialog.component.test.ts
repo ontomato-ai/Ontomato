@@ -13,15 +13,22 @@ const api = vi.hoisted(() => ({
   addDatasetError: null as unknown,
   createDashboardError: null as unknown,
   addChartFileError: null as unknown,
+  addDatasetCalls: [] as unknown[],
+  createDashboardCalls: [] as unknown[],
+  holdAddDataset: null as null | (() => Promise<void>),
 }));
 
 vi.mock("../../api", () => ({
   fetchDashboardList: async () => api.dashboards,
   fetchDashboardGroups: async () => api.groups,
-  addDatasetToDashboard: async () => {
+  addDatasetToDashboard: async (input: unknown) => {
+    api.addDatasetCalls.push(input);
+    if (api.holdAddDataset) await api.holdAddDataset();
     if (api.addDatasetError) throw api.addDatasetError;
+    return { id: "board-1", cardIds: ["card-1"] };
   },
-  createDashboardFromDatasets: async () => {
+  createDashboardFromDataset: async (input: unknown) => {
+    api.createDashboardCalls.push(input);
     if (api.createDashboardError) throw api.createDashboardError;
     return { id: "new-board", name: "New Board" };
   },
@@ -42,7 +49,8 @@ const zhCN = {
     newDashboardFromChart: "用这张图新建仪表盘",
     dashboardGroup: "分组",
     addedToDashboard: "已加入仪表盘",
-    addingToDashboard: "正在沉淀指标并规划图表，可能需要一两分钟。",
+    addingToDashboard: "正在加入仪表盘…",
+    explainingAndSavingMetric: "正在解释代码并保存指标…",
     addingChartToDashboard: "正在把图表加入仪表盘。",
   },
   dashboard: {
@@ -62,10 +70,14 @@ function makeI18n(locale: "zh-CN" | "en" = "zh-CN") {
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   document.body.innerHTML = "";
   api.addDatasetError = null;
   api.createDashboardError = null;
   api.addChartFileError = null;
+  api.addDatasetCalls = [];
+  api.createDashboardCalls = [];
+  api.holdAddDataset = null;
 });
 
 const dialogStub = {
@@ -157,6 +169,43 @@ describe("Add-to-Dashboard dialog error localization", () => {
     const alert = wrapper.find('[role="alert"]').text();
     expect(alert).toContain("这张图需要的结果指标没有输出，请重新问数。");
     expect(alert).toContain("当前结果缺少按月明细，请重新提问");
+    wrapper.unmount();
+  });
+
+  it("submits a single datasetArtifactId and switches busy copy to fallback explanation hint after 2 seconds", async () => {
+    vi.useFakeTimers();
+    let release!: () => void;
+    api.holdAddDataset = () => new Promise<void>((resolve) => { release = resolve; });
+
+    const wrapper = mountDialog(AddDatasetDialog, {
+      modelValue: false,
+      sessionId: "s1",
+      artifactId: "a1",
+      title: "按学院统计在职教职工人数",
+    });
+    await wrapper.setProps({ modelValue: true });
+    await flushPromises();
+
+    const confirmBtn = wrapper.findAll("button").find((btn) => btn.text().includes("确认"))!;
+    await confirmBtn.trigger("click");
+    await flushPromises();
+
+    expect(api.addDatasetCalls).toEqual([{
+      sessionId: "s1",
+      datasetArtifactId: "a1",
+      dashboardId: "board-1",
+      groupId: "group-1",
+      name: "按学院统计在职教职工人数",
+    }]);
+    expect(wrapper.text()).toContain("正在加入仪表盘…");
+    expect(wrapper.text()).not.toContain("可能需要一两分钟");
+
+    vi.advanceTimersByTime(2100);
+    await flushPromises();
+    expect(wrapper.text()).toContain("正在解释代码并保存指标…");
+
+    release();
+    await flushPromises();
     wrapper.unmount();
   });
 });

@@ -15,6 +15,7 @@ import type { AssistantCredentials } from "../../platform/agent-runtime/runtime"
 const settledSchema = z.object({
   metricId: z.string(), parameters: runtimeJsonObjectSchema,
   status: z.string(), revision: z.string(), name: z.string(),
+  settlementPath: z.string().optional(),
 });
 
 function parseMetricResponse<T>(text: string, schema: z.ZodType<T>): T {
@@ -54,6 +55,15 @@ export class DashboardMetricClient {
 
   settle(input: { question: string; recipe: unknown; calculation?: string; outputShape: unknown }) {
     return this.post("/ontology/ai/metrics/settle-from-dataset", input, settledSchema, true);
+  }
+  settleDirect(input: { title?: string; question: string; recipe: unknown; receiptId?: string }) {
+    return this.post("/ontology/ai/metrics/settle-from-dataset", {
+      mode: "direct",
+      question: input.question,
+      recipe: input.recipe,
+      ...(input.title ? { title: input.title } : {}),
+      ...(input.receiptId ? { receiptId: input.receiptId } : {}),
+    }, settledSchema, true);
   }
   describe(id: string) {
     return this.post("/ontology/query/metrics/describe", { id }, dashboardMetricDescriptionSchema);

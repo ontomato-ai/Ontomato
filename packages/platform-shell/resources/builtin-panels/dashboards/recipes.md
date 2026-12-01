@@ -23,14 +23,15 @@ This panel (`builtin-product-dashboards`) renders user dashboards at `/dashboard
    - Create group: call `page_action` on `boardGrid.createGroup` (`dashboards.createGroup`) with `{ title, insertIndex? }`.
    - Rename group: call `page_action` on `boardGrid.renameGroup` (`dashboards.renameGroup`) with `{ groupId, title }`.
    - Delete group: call `page_action` on `boardGrid.deleteGroup` (`dashboards.deleteGroup`) with `{ groupId }`.
-   - Save layout (group order, card placement, spans, names, or updated `chartFile`): call `page_action` on `boardGrid.saveLayout` (`dashboards.saveLayout`) with `{ groups: [{ id, title, metrics: [...], charts: [...] }] }`.
+   - Save layout (group order, card placement, spans, names, or updated `chartFile`): call `page_action` on `boardGrid.saveLayout` (`dashboards.saveLayout`) with `{ groups: [{ id, title, metrics: [...], charts: [...], tables: [...] }] }`.
    - Preview whole-board edits before saving: call `fill_form` on `boardGrid` (supports `groups`, `name`, `groupRenames`, `itemRenames`, `itemOverrides` with chart `fileOverride`, `highlightedIds`, and `summary`); the grid shows an unsaved preview banner, highlights changed cards, locks manual layout edits until saved or discarded, and persists through `boardGrid.saveLayout`.
 
 4. **Edit card parameters**:
    - Select the target card in `cardId` and set `cardDialog` to `"parameters"`.
    - Use `fill_form` on `cardParamForm` to update editable MetricView parameter fields; modified fields appear in a bordered before/after change summary below the form before saving via `platform:DashboardCard.save`. Only that card refreshes after saving.
 
-5. **Inspect chart data, zoom, metric source, or rename/delete a card**:
-   - Chart card headers provide hover controls to expand the chart/table into a fullscreen zoom modal, toggle between the drawn chart and the formatted data table (with a "View metric" footer action), edit parameters, or open rename/delete actions; truncated results show a warning icon beside the card title.
-   - Set `cardDialog` to `"metricSource"` with `cardId` selected to display `cardMetricSource` (bordered single-column summary with backing `MetricView` link, status, and aligned key-value parameters) and the footer `cardMetricOpen` (`ObjectRefCard`) button to navigate directly to the metric detail page.
-   - Rename (prefilled with the current card name) or delete a card via `boardGrid` row actions (`dashboardCards.rename`, `dashboardCards.delete`).
+5. **Inspect chart/table data, zoom, metric source, or rename/delete a card**:
+   - Dashboard cards come in three kinds (`row.fields.kind`): `"metric"` (KPI scalar card), `"chart"` (`.chart.json` chart card with table toggle), and `"table"` (MetricView-backed data table card added from conversation datasets, rendered with the shared `TablePreview` and 500-row display cap).
+   - Chart card headers provide hover controls to expand into a fullscreen zoom modal, toggle between the drawn chart and the formatted data table (with a "View metric" footer action), change chart style, edit parameters, or open rename/delete actions; table card headers provide expand (fullscreen zoom), edit parameters, and rename/delete actions plus the "View metric" footer action; truncated results show a warning icon beside the card title.
+   - Set `cardDialog` to `"metricSource"` with `cardId` selected (works for metric, chart, and table cards) to display `cardMetricSource` (bordered single-column summary with backing `MetricView` link, status, and aligned key-value parameters) and the footer `cardMetricOpen` (`ObjectRefCard`) button to navigate directly to the metric detail page.
+   - Rename (prefilled with the current card name) or delete any metric, chart, or table card via `boardGrid` row actions (`dashboardCards.rename`, `dashboardCards.delete`).

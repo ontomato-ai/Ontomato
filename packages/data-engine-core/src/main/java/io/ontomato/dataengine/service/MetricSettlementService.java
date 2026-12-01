@@ -13,6 +13,7 @@ import io.ontomato.dataengine.bean.metricView.OriginCheckResult;
 import io.ontomato.dataengine.core.bean.User;
 import io.ontomato.dataengine.service.agent.AgentJson;
 import io.ontomato.dataengine.service.agent.AgentHttpException;
+import io.ontomato.dataengine.service.agent.OntologyAgentStore;
 import io.ontomato.dataengine.service.agent.OntologyAgentStore.Owner;
 import io.ontomato.dataengine.service.agent.OntologyGenerationService;
 import io.ontomato.dataengine.service.authorization.AuthorizationService.Create;
@@ -23,10 +24,13 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 /** One settlement operation shared by explicit dashboard adoption and background quality candidates. */
+@Slf4j
 @Service
 public class MetricSettlementService {
   private final MetricViewService metrics;
@@ -37,6 +41,10 @@ public class MetricSettlementService {
   private FunctionCodeExplanationService explanationService;
   @Autowired(required = false)
   private CapabilityDefinitions definitions;
+  @Autowired(required = false)
+  private OntologyAgentStore retrievalStore;
+  @Autowired(required = false)
+  private QueryJobService queryJobs;
 
   public MetricSettlementService(MetricViewService metrics, OntologyQueryService ontology,
       OntologyGenerationService generation, SubjectValueResolver subjects) {
@@ -54,7 +62,10 @@ public class MetricSettlementService {
 
   public JSONObject settle(String businessId, JSONObject input, User user, String lang,
       boolean adopt, OriginCheckResult quality, Commit commit) throws Exception {
-    AgentJson.fields(input, "question", "recipe", "calculation", "outputShape");
+    AgentJson.fields(input, "question", "recipe", "calculation", "outputShape", "mode", "title", "receiptId");
+    if ("direct".equals(input.getString("mode"))) {
+      return settleDirect(input, user, lang, adopt, quality, commit);
+    }
     String question = AgentJson.text(input, "question");
     if (!(input.get("recipe") instanceof Map<?, ?>))
       throw new IllegalArgumentException("A dataset recipe is required");
@@ -156,6 +167,264 @@ public class MetricSettlementService {
         return reference(saved, parameters);
       }));
     }
+  }
+
+  private record ServerDatasetRecord(
+      List<FunctionFile> files,
+      List<Parameter> parameters,
+      JSONObject columnLabels,
+      JSONObject sourceAnalysis,
+      String codeHash,
+      String title) {}
+
+  /**
+   * Direct single-dataset settlement without invoking the metricview-generation agent:
+   * 1) metric recipe -> reuse published metric,
+   * 2) same-user same-domain ready adopted candidate -> reuse,
+   * 3) pure DSL -> deterministic explanation,
+   * 4) Python with matching server-recorded retrieval receipt -> validate server sourceAnalysis via single gate,
+   * 5) fallback -> one tool-less explainDraft call.
+   */
+  private JSONObject settleDirect(JSONObject input, User user, String lang,
+      boolean adopt, OriginCheckResult quality, Commit commit) throws Exception {
+    String question = AgentJson.text(input, "question");
+    String calculation = input.getString("calculation");
+    if (calculation != null && !calculation.isBlank()) {
+      throw new IllegalArgumentException("Direct settlement does not support derived calculations");
+    }
+    if (!(input.get("recipe") instanceof Map<?, ?>)) {
+      throw new IllegalArgumentException("A dataset recipe is required");
+    }
+    JSONObject recipe = input.getJSONObject("recipe");
+    String kind = AgentJson.text(recipe, "kind");
+    if ("metric".equals(kind)) {
+      AgentJson.text(recipe, "metricId");
+      AgentJson.text(recipe, "revision");
+      if (!(recipe.get("parameters") instanceof Map<?, ?>)) {
+        throw new IllegalArgumentException("Metric recipes require parameter values");
+      }
+      return commit.run(() -> withSettlementPath(
+          reuse(recipe.getString("metricId"), recipe.getString("revision"),
+              recipe.getString("bindingId"), recipe.getJSONObject("parameters"), question, user),
+          "metric_reuse"));
+    }
+
+    List<Parameter> clientParams = parametersFromValues(recipe.getJSONObject("parameters"));
+    List<FunctionFile> clientFiles = switch (kind) {
+      case "files" -> FunctionPackage.accept(FunctionPackage.parseFilesInput(recipe.get("files")), clientParams, lang);
+      case "python" -> {
+        String code = recipe.getString("code");
+        if (code == null || code.isBlank()) {
+          throw new IllegalArgumentException("Python dataset recipes require non-blank code");
+        }
+        yield FunctionPackage.accept(List.of(new FunctionFile(FunctionPackage.ENTRY_PATH, code)), clientParams, lang);
+      }
+      default -> throw new IllegalArgumentException("Unsupported dataset recipe: " + kind);
+    };
+    String clientHash = FunctionPackage.hash(clientFiles);
+    JSONObject clientLabels = recipe.getJSONObject("columnLabels");
+
+    if (adopt && definitions != null) {
+      definitions.require(definitions.subject(user), new Create(Kind.METRIC));
+    }
+
+    ServerDatasetRecord server = loadServerDatasetRecord(input.getString("receiptId"), clientHash, user, lang);
+    List<FunctionFile> effectiveFiles = server != null ? server.files() : clientFiles;
+    List<Parameter> effectiveParams = server != null ? server.parameters() : clientParams;
+    JSONObject effectiveLabels = server != null ? server.columnLabels() : clientLabels;
+    String effectiveHash = server != null ? server.codeHash() : clientHash;
+
+    Function function = new Function();
+    function.setOrigin(Function.ORIGIN_USER);
+    function.setOperation(Function.OPERATION_READ);
+    function.setDomainId(user.getDomainId());
+    function.setName(resolveDirectName(input.getString("title"), server != null ? server.title() : null, question));
+    function.setLogic(question);
+    function.setParameters(effectiveParams);
+    function.setFiles(effectiveFiles);
+    ReturnDef returns = new ReturnDef();
+    returns.setIsVoid(false);
+    returns.setColumnLabels(effectiveLabels);
+    function.setReturnDef(returns);
+    JSONObject parameterValues = MetricViewBindings.values(function);
+
+    MetricView reusable = findReusableAdoptedCandidate(user, effectiveHash, parameterValues, effectiveLabels);
+    if (reusable != null) {
+      return commit.run(() -> withSettlementPath(reference(reusable, parameterValues), "candidate_reuse"));
+    }
+
+    MetricView metric = metrics.generateFromFunction(function);
+    metric.setCreatedBy(user.getId());
+    metric.setOriginQuestion(question);
+    metric.setOriginCheckResult(quality);
+    metric.setMatchQuestions(new HashSet<>(Set.of(question)));
+    metric.setBindings(new ArrayList<>(List.of(binding(question, parameterValues))));
+
+    if (FunctionPackage.isPureDsl(effectiveFiles, effectiveParams)) {
+      return commit.run(() -> {
+        MetricView saved = adopt ? metrics.saveAdoptedCandidate(metric, user, lang) : metrics.save(metric, lang);
+        return withSettlementPath(reference(saved, parameterValues), "pure_dsl");
+      });
+    }
+
+    Owner owner = new Owner(user.getId(), user.getDomainId());
+    if (server != null && server.sourceAnalysis() != null && explanationService != null) {
+      try {
+        String verifiedRef = explanationService.acceptVerifiedReadSourceAnalysis(
+            effectiveFiles, effectiveParams, server.sourceAnalysis(), effectiveLabels, owner, lang).explanationRef();
+        return commit.run(() -> {
+          MetricView saved = adopt ? metrics.saveAdoptedCandidate(metric, user, verifiedRef, lang)
+              : metrics.save(metric, verifiedRef, lang, null);
+          return withSettlementPath(reference(saved, parameterValues), "verified_source_reuse");
+        });
+      } catch (IllegalArgumentException invalid) {
+        log.warn("Server sourceAnalysis failed readiness check for receipt {}; falling back to direct explanation: {}",
+            input.getString("receiptId"), invalid.getMessage());
+      }
+    }
+
+    if (explanationService == null) {
+      throw new IllegalStateException("FunctionCodeExplanationService is not configured");
+    }
+    String fallbackRef = explanationService.explainDraft(
+        Function.OPERATION_READ, effectiveFiles, effectiveParams, effectiveLabels, owner, lang).explanationRef();
+    return commit.run(() -> {
+      MetricView saved = adopt ? metrics.saveAdoptedCandidate(metric, user, fallbackRef, lang)
+          : metrics.save(metric, fallbackRef, lang, null);
+      return withSettlementPath(reference(saved, parameterValues), "fallback_explain");
+    });
+  }
+
+  private ServerDatasetRecord loadServerDatasetRecord(String receiptId, String expectedHash, User user, String lang) {
+    if (receiptId == null || receiptId.isBlank() || retrievalStore == null || queryJobs == null) {
+      return null;
+    }
+    UUID receiptUuid;
+    try {
+      receiptUuid = UUID.fromString(receiptId.trim());
+    } catch (IllegalArgumentException invalid) {
+      return null;
+    }
+    var rows = retrievalStore.rows(
+        "SELECT o.id AS output_id, o.request "
+            + "FROM ontology_retrieval_outputs o "
+            + "JOIN ontology_agent_runs r ON r.id = o.run_id "
+            + "JOIN ontology_agent_sessions s ON s.id = r.session_id "
+            + "WHERE o.receipt_id = ? AND s.domain_id = ? AND s.user_id = ?",
+        receiptUuid, user.getDomainId(), user.getId());
+    if (rows.isEmpty()) return null;
+    var row = rows.get(0);
+    String outputId = row.getString("output_id");
+    JSONObject job;
+    try {
+      job = queryJobs.get(outputId, user, "output");
+    } catch (RuntimeException missing) {
+      return null;
+    }
+    if (job == null || !"completed".equals(job.getString("status"))) return null;
+    JSONObject result = job.getJSONObject("result");
+    if (result == null) return null;
+    JSONObject serverRecipe = result.getJSONObject("recipe");
+    if (serverRecipe == null || !"files".equals(serverRecipe.getString("kind"))) return null;
+    try {
+      List<Parameter> serverParams = parametersFromValues(serverRecipe.getJSONObject("parameters"));
+      List<FunctionFile> serverFiles = FunctionPackage.accept(
+          FunctionPackage.parseFilesInput(serverRecipe.get("files")), serverParams, lang);
+      String serverHash = FunctionPackage.hash(serverFiles);
+      String storedDigest = serverRecipe.getString("filesSha256");
+      if (storedDigest != null && !storedDigest.isBlank() && !serverHash.equals(storedDigest)) {
+        log.warn("Stored filesSha256 mismatch for receipt {}; falling back to direct explanation", receiptId);
+        return null;
+      }
+      if (expectedHash != null && !expectedHash.equals(serverHash)) {
+        log.warn("Client files digest mismatch against server receipt {}; falling back to direct explanation", receiptId);
+        return null;
+      }
+      JSONObject request = row.getJSONObject("request");
+      String title = request == null ? null : request.getString("title");
+      return new ServerDatasetRecord(
+          serverFiles,
+          serverParams,
+          serverRecipe.getJSONObject("columnLabels"),
+          result.getJSONObject("sourceAnalysis"),
+          serverHash,
+          title);
+    } catch (RuntimeException invalid) {
+      log.warn("Could not load server dataset record for receipt {}: {}", receiptId, invalid.getMessage());
+      return null;
+    }
+  }
+
+  private MetricView findReusableAdoptedCandidate(
+      User user, String codeHash, JSONObject parameterValues, JSONObject columnLabels) {
+    List<MetricView> candidates = metrics.findAdoptedCandidatesByCreatorAndCodeHash(
+        user.getDomainId(), user.getId(), codeHash);
+    if (candidates == null || candidates.isEmpty()) return null;
+    String expectedParams = AgentJson.canonical(parameterValues == null ? new JSONObject() : parameterValues);
+    String expectedLabels = columnLabels == null || columnLabels.isEmpty() ? null : AgentJson.canonical(columnLabels);
+    for (MetricView candidate : candidates) {
+      if (candidate == null || !MetricView.STATUS_PENDING_REVIEW.equals(candidate.getStatus())
+          || !candidate.isAdopted()
+          || !user.getDomainId().equals(candidate.getDomainId())
+          || !user.getId().equals(candidate.getCreatedBy())) {
+        continue;
+      }
+      Function fn = candidate.getFunction();
+      if (fn == null || !Function.OPERATION_READ.equals(fn.getOperation())
+          || !codeHash.equals(fn.getCodeHash())
+          || !FunctionPackage.isExplanationReady(fn)) {
+        continue;
+      }
+      String candidateParams = AgentJson.canonical(MetricViewBindings.values(fn));
+      if (!expectedParams.equals(candidateParams)) continue;
+      if (expectedLabels != null) {
+        JSONObject actualLabels = fn.getReturnDef() == null ? null : fn.getReturnDef().getColumnLabels();
+        if (actualLabels == null && fn.getReturnDef() != null && fn.getReturnDef().getSourceAnalysis() != null) {
+          actualLabels = FunctionPackage.extractLabels(fn.getReturnDef().getSourceAnalysis());
+        }
+        if (actualLabels == null || !expectedLabels.equals(AgentJson.canonical(actualLabels))) continue;
+      }
+      return candidate;
+    }
+    return null;
+  }
+
+  private static List<Parameter> parametersFromValues(JSONObject rawValues) {
+    if (rawValues == null || rawValues.isEmpty()) return new ArrayList<>();
+    List<Parameter> list = new ArrayList<>(rawValues.size());
+    for (var entry : rawValues.entrySet()) {
+      Parameter p = new Parameter();
+      p.setName(entry.getKey());
+      Object value = entry.getValue();
+      if (value instanceof Number) {
+        p.setType(Parameter.TYPE_NUMBER);
+        p.setValue(value);
+      } else if (value instanceof List<?> items) {
+        boolean allNumbers = !items.isEmpty() && items.stream().allMatch(Number.class::isInstance);
+        p.setType(allNumbers ? Parameter.TYPE_NUMBER_ARRAY : Parameter.TYPE_STRING_ARRAY);
+        p.setValue(allNumbers ? items : items.stream().map(item -> item == null ? "" : String.valueOf(item)).toList());
+      } else {
+        p.setType(Parameter.TYPE_STRING);
+        p.setValue(value == null ? "" : String.valueOf(value));
+      }
+      list.add(p);
+    }
+    return list;
+  }
+
+  private static String resolveDirectName(String requestedTitle, String serverTitle, String question) {
+    for (String candidate : new String[] { requestedTitle, serverTitle, question }) {
+      if (candidate != null && !candidate.isBlank()) {
+        String trimmed = candidate.trim();
+        return trimmed.length() <= 120 ? trimmed : trimmed.substring(0, 120);
+      }
+    }
+    return "Dataset metric";
+  }
+
+  private static JSONObject withSettlementPath(JSONObject ref, String path) {
+    ref.put("settlementPath", path);
+    return ref;
   }
 
   private JSONObject reuse(String id, String revision, String bindingId, JSONObject supplied,

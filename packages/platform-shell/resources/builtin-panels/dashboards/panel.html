@@ -462,6 +462,40 @@
             </svg>
           </button>
         </div>
+        <div v-else-if="row.fields && row.fields.kind === 'table'" class="db-card-actions">
+          <button
+            type="button"
+            class="db-icon-btn"
+            :title="t('card.zoom')"
+            :aria-label="t('card.zoom')"
+            data-action="card-zoom"
+            @click.stop="setCardZoomed(itemRef.primaryKey, true)"
+          >
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="m15 15 6 6" />
+              <path d="m15 9 6-6" />
+              <path d="M21 16v5h-5" />
+              <path d="M21 8V3h-5" />
+              <path d="M3 16v5h5" />
+              <path d="m3 21 6-6" />
+              <path d="M3 8V3h5" />
+              <path d="M9 9 3 3" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            class="db-icon-btn"
+            :title="t('card.parameters')"
+            :aria-label="t('card.parameters')"
+            :disabled="locked"
+            data-action="card-parameters"
+            @click.stop="openCardDialog(itemRef, 'parameters', title || row.label)"
+          >
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3" />
+            </svg>
+          </button>
+        </div>
       </template>
 
       <template #item="{ row, itemRef, title, draftOverride }">
@@ -478,6 +512,33 @@
           }"
           class="db-card-projection db-card-projection--chart"
           @update:view-mode="(mode) => setCardViewMode(itemRef.primaryKey, mode)"
+          @update:zoomed="(open) => setCardZoomed(itemRef.primaryKey, open)"
+          @truncation-change="(hint) => setCardTruncation(itemRef.primaryKey, hint)"
+        >
+          <template #table-footer-actions>
+            <sdk-button
+              size="small"
+              text
+              type="primary"
+              data-action="table-metric-source"
+              @click.stop="openCardDialog(itemRef, 'metricSource', title || row.label)"
+            >
+              {{ t("card.metricSource") }}
+            </sdk-button>
+          </template>
+        </projection>
+        <projection
+          v-else-if="row.fields && row.fields.kind === 'table'"
+          :ref="(el) => setCardRef(itemRef.primaryKey, el, title || row.label)"
+          slot="tableCard"
+          :inputs="{ target: itemRef }"
+          :values="{
+            title: title || row.label,
+            formats: cardFormats(row),
+            sort: cardSort(row),
+            zoomed: isCardZoomed(itemRef.primaryKey),
+          }"
+          class="db-card-projection db-card-projection--table"
           @update:zoomed="(open) => setCardZoomed(itemRef.primaryKey, open)"
           @truncation-change="(hint) => setCardTruncation(itemRef.primaryKey, hint)"
         >

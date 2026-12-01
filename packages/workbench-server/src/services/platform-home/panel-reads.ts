@@ -1,6 +1,6 @@
 import type { z } from "zod";
 import { localizedApplicationText } from "@ontomato/contracts/application-metadata";
-import { dashboardCardPrimaryKey, type MetricReferenceEntry } from "@ontomato/contracts/dashboard";
+import { dashboardCardKind, dashboardCardPrimaryKey, type DashboardCardKind, type MetricReferenceEntry } from "@ontomato/contracts/dashboard";
 import type { PanelRecord } from "@ontomato/contracts/panel-projection";
 import { favoriteTargetGroupSchema, type FavoriteTargetGroup, type HomePinnedObject } from "@ontomato/contracts/platform-home";
 import { applicationRootPath, isPanelApplication } from "@ontomato/contracts/platform-identity";
@@ -254,7 +254,7 @@ type SelectedPreviewEntry = {
   dashboardId: string;
   dashboardName: string;
   cardId: string;
-  kind: "metric" | "chart";
+  kind: DashboardCardKind;
   entry: MetricReferenceEntry;
 };
 
@@ -271,7 +271,7 @@ async function selectFollowedDashboardCards(
   }));
 
   const metrics: SelectedPreviewEntry[] = [];
-  const charts: SelectedPreviewEntry[] = [];
+  const wideCards: SelectedPreviewEntry[] = [];
   let missingCount = 0;
 
   for (const dashboardId of state.dashboardIds) {
@@ -283,15 +283,18 @@ async function selectFollowedDashboardCards(
     }
     const allMetrics = detail.groups.flatMap(g => g.metrics);
     const allCharts = detail.groups.flatMap(g => g.charts);
+    const allTables = detail.groups.flatMap(g => g.tables ?? []);
+    const allWide = [...allCharts, ...allTables];
     const cardsById = new Map<string, MetricReferenceEntry>([
       ...allMetrics.map(card => [card.id, card] as const),
       ...allCharts.map(card => [card.id, card] as const),
+      ...allTables.map(card => [card.id, card] as const),
     ]);
     const chosenIds = explicitIds.length > 0
       ? explicitIds
       : [
           ...allMetrics.slice(0, DEFAULT_PREVIEW_METRICS_PER_BOARD).map(c => c.id),
-          ...allCharts.slice(0, DEFAULT_PREVIEW_CHARTS_PER_BOARD).map(c => c.id),
+          ...allWide.slice(0, DEFAULT_PREVIEW_CHARTS_PER_BOARD).map(c => c.id),
         ];
     for (const cardId of chosenIds) {
       const entry = cardsById.get(cardId);
@@ -299,7 +302,7 @@ async function selectFollowedDashboardCards(
         if (explicitIds.length > 0) missingCount += 1;
         continue;
       }
-      const kind: "metric" | "chart" = "chartFile" in entry ? "chart" : "metric";
+      const kind = dashboardCardKind(entry);
       const item: SelectedPreviewEntry = {
         dashboardId,
         dashboardName: detail.name,
@@ -309,16 +312,16 @@ async function selectFollowedDashboardCards(
       };
       if (kind === "metric") {
         if (metrics.length < MAX_PREVIEW_METRICS) metrics.push(item);
-      } else if (charts.length < MAX_PREVIEW_CHARTS) {
-        charts.push(item);
+      } else if (wideCards.length < MAX_PREVIEW_CHARTS) {
+        wideCards.push(item);
       }
     }
   }
 
   return {
-    items: [...metrics, ...charts],
+    items: [...metrics, ...wideCards],
     metricCount: metrics.length,
-    chartCount: charts.length,
+    chartCount: wideCards.length,
     missingCount,
   };
 }
@@ -485,7 +488,7 @@ async function planFavoriteList({
         rows.push(...selectedEntries.map((item, index): PanelRecord => {
           const { dashboardId, dashboardName, cardId, kind, entry } = item;
           const pk = dashboardCardPrimaryKey({ dashboardId, cardId });
-          const isChart = kind === "chart";
+          const isWide = kind === "chart" || kind === "table";
 
           return {
             className: DASHBOARD_CARD,
@@ -501,12 +504,12 @@ async function planFavoriteList({
               groupId: "preview",
               kind,
               cardKind: kind,
-              colSpan: isChart ? 6 : 4,
-              rowSpan: isChart ? 2 : 1,
+              colSpan: isWide ? 6 : 4,
+              rowSpan: isWide ? 2 : 1,
               order: index,
               title: entry.name,
-              ...(!("chartFile" in entry) ? { valueField: entry.valueField } : {}),
-              ...(!("chartFile" in entry) && entry.unit ? { unit: entry.unit } : {}),
+              ...("valueField" in entry ? { valueField: entry.valueField } : {}),
+              ...("unit" in entry && entry.unit ? { unit: entry.unit } : {}),
               ...(!("chartFile" in entry) && entry.formats ? { formats: { kind: "json", value: entry.formats } } : {}),
               ...("chartFile" in entry ? { chartFile: { kind: "json", value: entry.chartFile } } : {}),
               favorite: true,

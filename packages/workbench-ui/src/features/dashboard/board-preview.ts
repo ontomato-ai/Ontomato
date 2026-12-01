@@ -70,9 +70,10 @@ export type ParseBoardPreviewResult =
       message: string;
     };
 
-type RuntimeGroup = DashboardGroup & {
+type RuntimeGroup = Omit<DashboardGroup, "charts" | "metrics" | "tables"> & {
   charts: Array<DashboardGroup["charts"][number] & Record<string, unknown>>;
   metrics: Array<DashboardGroup["metrics"][number] & Record<string, unknown>>;
+  tables?: Array<DashboardGroup["tables"][number] & Record<string, unknown>>;
 };
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {

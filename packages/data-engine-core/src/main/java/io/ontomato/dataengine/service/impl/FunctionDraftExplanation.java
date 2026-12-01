@@ -44,6 +44,52 @@ class FunctionDraftExplanation {
     }
   }
 
+  /**
+   * Asynchronously backfill code segments for an already-ready adopted read function whose
+   * sourceAnalysis was reused from server execution evidence. Never modifies sourceAnalysis.
+   */
+  void scheduleSegmentsBackfill(Function ready, Owner owner, String lang) {
+    if (explanations == null || ready == null || ready.getId() == null
+        || (ready.getCodeSegments() != null && !ready.getCodeSegments().isEmpty())
+        || FunctionPackage.isPureDsl(ready.getFiles(), ready.getParameters())) return;
+    String expectedHash = FunctionPackage.hash(ready.getFiles());
+    if (TransactionSynchronizationManager.isSynchronizationActive()) {
+      TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+        @Override
+        public void afterCommit() {
+          startSegmentsBackfill(ready, expectedHash, owner, lang);
+        }
+      });
+    } else {
+      startSegmentsBackfill(ready, expectedHash, owner, lang);
+    }
+  }
+
+  private void startSegmentsBackfill(Function ready, String expectedHash, Owner owner, String lang) {
+    Thread.startVirtualThread(() -> {
+      try {
+        var explained = explanations.explainFunction(ready, lang);
+        if (explained.codeSegments() == null || explained.codeSegments().isEmpty()) return;
+        transaction.executeWithoutResult(status -> writeSegmentsOnly(ready, expectedHash, owner, explained));
+      } catch (Exception error) {
+        log.warn("Could not backfill code segments for function {}", ready.getId(), error);
+      }
+    });
+  }
+
+  private void writeSegmentsOnly(Function ready, String expectedHash, Owner owner,
+      FunctionCodeExplanationService.ExplainedFunction explained) {
+    String id = ready.getId();
+    String domain = owner.domainId();
+    functions.lock(id);
+    Function current = functions.queryById(id);
+    if (current == null || !domain.equals(current.getDomainId())
+        || !expectedHash.equals(FunctionPackage.hash(current.getFiles()))
+        || !expectedHash.equals(explained.codeHash())
+        || (current.getCodeSegments() != null && !current.getCodeSegments().isEmpty())) return;
+    functions.updateCodeSegmentsOnly(id, domain, expectedHash, explained.codeSegments());
+  }
+
   private void start(Function draft, String expectedHash, Owner owner, String lang) {
     Thread.startVirtualThread(() -> {
       try {

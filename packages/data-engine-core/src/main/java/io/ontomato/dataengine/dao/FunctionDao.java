@@ -188,6 +188,20 @@ public class FunctionDao {
 				domainId);
 	}
 
+	/** Backfill only code segments after commit when the file hash is unchanged, leaving sourceAnalysis untouched. */
+	public int updateCodeSegmentsOnly(String id, String domainId, String expectedCodeHash, JSONArray codeSegments) {
+		if (codeSegments == null || codeSegments.isEmpty()) return 0;
+		return jdbcTemplate.update(
+				"UPDATE " + TABLE_NAME
+						+ " SET code_segments = ?, modify_timestamp = ? "
+						+ "WHERE id = ? AND domain_id = ? AND code_hash = ? AND (code_segments IS NULL OR code_segments = '')",
+				JSON.toJSONString(codeSegments, Feature.WriteMapNullValue),
+				System.currentTimeMillis(),
+				id,
+				domainId,
+				expectedCodeHash);
+	}
+
 	public List<Function> queryExecutableByDomain(String domainId) {
 		return jdbcTemplate.query(
 				"SELECT " + COLUMNS + " FROM " + TABLE_NAME

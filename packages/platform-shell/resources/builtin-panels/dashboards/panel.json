@@ -126,6 +126,13 @@
               "rowHeight": 360,
               "minColSpan": 4,
               "resizeAxis": "both"
+            },
+            {
+              "key": "table",
+              "columns": 24,
+              "rowHeight": 360,
+              "minColSpan": 4,
+              "resizeAxis": "both"
             }
           ],
           "editable": true,
@@ -133,7 +140,8 @@
           "groupSurface": "card",
           "itemHeaderDivider": {
             "metric": "none",
-            "chart": "line"
+            "chart": "line",
+            "table": "line"
           },
           "controlsVisibility": "hover",
           "saveOperation": "saveLayout"
@@ -162,6 +170,26 @@
         "name": "Chart card",
         "description": "Independent chart projection for one dashboard chart card",
         "id": "builtin-product-db10a000-4e3b-4000-8000-000000000004"
+      },
+      "tableCard": {
+        "component": "MetricTable",
+        "type": "platform:DashboardCard",
+        "target": {
+          "fromSlot": true
+        },
+        "data": {
+          "result": "result"
+        },
+        "config": {
+          "minHeight": "100%",
+          "allowZoom": false,
+          "tableMaxRows": 500,
+          "pageSize": 20,
+          "truncationDisplay": "none"
+        },
+        "name": "Table card",
+        "description": "Independent table projection for one dashboard table card",
+        "id": "builtin-product-db10a000-4e3b-4000-8000-000000000010"
       },
       "metricCard": {
         "component": "MetricCard",

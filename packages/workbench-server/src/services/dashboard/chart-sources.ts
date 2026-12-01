@@ -69,7 +69,7 @@ export const dashboardChartSources = {
 type ChartRegistration = Pick<RegisteredSource, "dashboardOwnerId" | "metricId">;
 
 function findAnyCard(detail: DashboardDetail, cardId: string) {
-  return detail.groups.flatMap(group => [...group.charts, ...group.metrics]).find(card => card.id === cardId);
+  return detail.groups.flatMap(group => [...group.charts, ...group.metrics, ...(group.tables ?? [])]).find(card => card.id === cardId);
 }
 
 export function createDashboardCardReadSource(owner: DashboardOwner) {

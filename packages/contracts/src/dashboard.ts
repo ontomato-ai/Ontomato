@@ -53,18 +53,42 @@ export const metricReferenceMetricSchema = dashboardPresentationSchema.extend({
   id: text, query: dashboardMetricReferenceSchema, source: sourceSchema.optional(),
   unit: z.string().optional(), valueField: text,
 }).strict();
+export const metricReferenceTableSchema = dashboardPresentationSchema.extend({
+  id: text, query: dashboardMetricReferenceSchema, source: sourceSchema.optional(),
+}).strict();
 export type MetricReferenceChartEntry = z.infer<typeof metricReferenceChartSchema>;
 export type MetricReferenceMetricEntry = z.infer<typeof metricReferenceMetricSchema>;
-export type MetricReferenceEntry = MetricReferenceChartEntry | MetricReferenceMetricEntry;
+export type MetricReferenceTableEntry = z.infer<typeof metricReferenceTableSchema>;
+export type MetricReferenceEntry = MetricReferenceChartEntry | MetricReferenceMetricEntry | MetricReferenceTableEntry;
 export type DashboardChartEntry = MetricReferenceChartEntry;
 export type DashboardMetricEntry = MetricReferenceMetricEntry;
-export const dashboardGroupSchema = z.object({ id: text, title: z.string(), charts: z.array(metricReferenceChartSchema), metrics: z.array(metricReferenceMetricSchema) }).strict();
+export type DashboardTableEntry = MetricReferenceTableEntry;
+export type DashboardCardKind = "chart" | "metric" | "table";
+export function dashboardCardKind(card: MetricReferenceEntry): DashboardCardKind {
+  if ("chartFile" in card) return "chart";
+  if ("valueField" in card) return "metric";
+  return "table";
+}
+export const dashboardGroupSchema = z.object({
+  id: text,
+  title: z.string(),
+  charts: z.array(metricReferenceChartSchema),
+  metrics: z.array(metricReferenceMetricSchema),
+  tables: z.array(metricReferenceTableSchema).default([]),
+}).strict();
 export const dashboardGroupsSchema = z.array(dashboardGroupSchema);
 export type DashboardGroup = z.infer<typeof dashboardGroupSchema>;
 const chartLayoutPatchSchema = metricReferenceChartSchema.pick({ id:true, name:true, layout:true, chartFile:true }).partial({name:true,layout:true,chartFile:true});
 const metricLayoutPatchSchema = metricReferenceMetricSchema.omit({query:true,source:true}).partial().required({id:true});
+const tableLayoutPatchSchema = metricReferenceTableSchema.omit({query:true,source:true}).partial().required({id:true});
 export const dashboardReplaceLayoutSchema = z.object({
-  id: text, groups: z.array(z.object({ id:text, title:z.string(), charts:z.array(chartLayoutPatchSchema), metrics:z.array(metricLayoutPatchSchema) }).strict()),
+  id: text,
+  groups: z.array(z.object({
+    id:text, title:z.string(),
+    charts:z.array(chartLayoutPatchSchema),
+    metrics:z.array(metricLayoutPatchSchema),
+    tables:z.array(tableLayoutPatchSchema).optional(),
+  }).strict()),
 }).strict();
 export type DashboardReplaceLayout = z.infer<typeof dashboardReplaceLayoutSchema>;
 export type DashboardDetail = {
@@ -119,6 +143,7 @@ const cardMetricSchema = dashboardMetricDescriptionSchema.pick({id:true,name:tru
 export const dashboardCardDataSchema = z.union([
   dashboardMetricOutputSchema.extend({card:metricReferenceChartSchema.omit({chartFile:true}),file:dashboardChartFileSchema,metric:cardMetricSchema}).strict(),
   dashboardMetricOutputSchema.extend({card:metricReferenceMetricSchema,metric:cardMetricSchema}).strict(),
+  dashboardMetricOutputSchema.extend({card:metricReferenceTableSchema,metric:cardMetricSchema}).strict(),
 ]);
 export type DashboardCardData = z.infer<typeof dashboardCardDataSchema>;
 export type DashboardRow = Record<string, z.infer<typeof runtimeJsonValueSchema>>;

@@ -576,6 +576,12 @@
                         :values="{ title: title || row.label }"
                       ></projection>
                       <projection
+                        v-else-if="row.fields && row.fields.kind === 'table'"
+                        slot="previewTableCard"
+                        :inputs="{ target: itemRef }"
+                        :values="{ title: title || row.label }"
+                      ></projection>
+                      <projection
                         v-else
                         slot="previewMetricCard"
                         :inputs="{ target: itemRef }"
@@ -858,6 +864,7 @@
     </template>
     <div v-if="hasSelectedCard" class="pw-drawer-content">
       <projection v-if="selectedCardKind === 'chart'" slot="cardChartPreview" class="pw-drawer-chart"></projection>
+      <projection v-else-if="selectedCardKind === 'table'" slot="cardTablePreview" class="pw-drawer-chart"></projection>
       <projection v-else slot="cardMetricPreview"></projection>
       <projection slot="cardMetricSource"></projection>
     </div>

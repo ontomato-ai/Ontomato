@@ -156,7 +156,7 @@ async function cardLabel(host: PanelOperationHost, target: PanelRecordTarget): P
   const { userId, domainId } = host.initiator.owner;
   const { dashboardId, cardId } = parseDashboardCardPrimaryKey(target.primaryKey);
   const detail = await getOwnedDashboard(userId, domainId, dashboardId);
-  const card = detail.groups.flatMap(group => [...group.charts, ...group.metrics]).find(item => item.id === cardId);
+  const card = detail.groups.flatMap(group => [...group.charts, ...group.metrics, ...(group.tables ?? [])]).find(item => item.id === cardId);
   return card?.name ?? cardId;
 }
 
@@ -166,7 +166,7 @@ const deleteDashboardImpact: PanelImpactInspector = {
     const target = calls[0]!.target as PanelRecordTarget;
     const { userId, domainId } = host.initiator.owner;
     const detail = await getOwnedDashboard(userId, domainId, target.primaryKey);
-    const cards = detail.groups.flatMap(group => [...group.metrics, ...group.charts]);
+    const cards = detail.groups.flatMap(group => [...group.metrics, ...group.charts, ...(group.tables ?? [])]);
     return {
       summary: tForLocale(host.locale, "panels.dashboard.confirmation.deleteDashboardImpact", {
         name: detail.name,
@@ -191,7 +191,7 @@ const deleteGroupImpact: PanelImpactInspector = {
     const { userId, domainId } = host.initiator.owner;
     const detail = await getOwnedDashboard(userId, domainId, target.primaryKey);
     const group = findGroup(detail, groupId);
-    const cards = [...group.metrics, ...group.charts];
+    const cards = [...group.metrics, ...group.charts, ...(group.tables ?? [])];
     return {
       summary: tForLocale(host.locale, "panels.dashboard.confirmation.deleteGroupImpact", {
         title: group.title || tForLocale(host.locale, "panels.dashboard.untitledGroup"),

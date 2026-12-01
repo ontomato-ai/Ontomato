@@ -10,6 +10,7 @@ import io.ontomato.dataengine.bean.action.BusinessMeaning;
 import io.ontomato.dataengine.bean.function.Function;
 import io.ontomato.dataengine.bean.function.FunctionFile;
 import io.ontomato.dataengine.bean.function.Parameter;
+import io.ontomato.dataengine.bean.function.ReturnDef;
 import io.ontomato.dataengine.dao.JSONRuleDao;
 import io.ontomato.dataengine.service.ExecutedQueryTracker.ExecutedQuery;
 import io.ontomato.dataengine.service.FunctionCodeExplanationService;
@@ -18,6 +19,7 @@ import io.ontomato.dataengine.service.LangService;
 import io.ontomato.dataengine.service.OwnerRefusal;
 import io.ontomato.dataengine.service.QueryPermissions;
 import io.ontomato.dataengine.service.QuerySourceAnalysis;
+import io.ontomato.dataengine.service.QuerySubgraphContract;
 import io.ontomato.dataengine.service.agent.AgentJson;
 import io.ontomato.dataengine.service.agent.AgentRuntimeClient;
 import io.ontomato.dataengine.service.agent.OntologyAgentModelSettings;
@@ -34,11 +36,14 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
+@Slf4j
 @Service
 public class FunctionCodeExplanationServiceImpl implements FunctionCodeExplanationService {
+  private static final int MAX_MALFORMED_JSON_ATTEMPTS = 2;
   private static final ObjectMapper MODEL_JSON =
       new ObjectMapper().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS,
           DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY);
@@ -107,10 +112,11 @@ public class FunctionCodeExplanationServiceImpl implements FunctionCodeExplanati
 
     String system = OntologyGenerationPrompts.functionCodeExplainer(operation, parameters,
         context.structure(), lang, languages);
-    String content = chatForExplain(context.domainId(), UUID.randomUUID().toString(), system,
-        AgentJson.json(JSONObject.of("files", canonical)), false);
+    String input = AgentJson.json(JSONObject.of("files", canonical));
     try {
-      var accepted = FunctionCodeExplanationValidator.validate(operation, canonical, parseModelOutput(content),
+      JSONObject parsed = chatJsonForExplain(context.domainId(), UUID.randomUUID().toString(),
+          system, input, false);
+      var accepted = FunctionCodeExplanationValidator.validate(operation, canonical, parsed,
           labels, context.classes());
       return new ExplainedFunction(null, accepted.codeSegments(), accepted.businessMeaning(), accepted.sourceAnalysis(),
           FunctionPackage.hash(canonical), Function.EXPLANATION_VERSION);
@@ -119,6 +125,50 @@ public class FunctionCodeExplanationServiceImpl implements FunctionCodeExplanati
     } catch (IllegalArgumentException invalid) {
       throw new OwnerRefusal("FUNCTION_EXPLANATION_OUTPUT_INVALID", invalid.getMessage());
     }
+  }
+
+  @Override
+  public ExplainedFunction acceptVerifiedReadSourceAnalysis(
+      List<FunctionFile> files,
+      List<Parameter> parameters,
+      JSONObject sourceAnalysis,
+      JSONObject columnLabels,
+      Owner owner,
+      String lang) {
+    if (sourceAnalysis == null) {
+      throw new IllegalArgumentException("Read function sourceAnalysis is required");
+    }
+    var canonical = FunctionPackage.accept(files, parameters, lang);
+    String hash = FunctionPackage.hash(canonical);
+    var classDefs = context(owner.domainId()).classes();
+    var graph = QuerySubgraphContract.validate(JSON.parseObject(AgentJson.json(sourceAnalysis)));
+    FunctionPackage.validateSourcesExistInSchema(graph, classDefs);
+    FunctionPackage.applyLabels(graph, columnLabels);
+
+    BusinessMeaning meaning = new BusinessMeaning();
+    meaning.setOperations(List.of());
+    meaning.setNegativeEffect("");
+
+    Function candidate = new Function();
+    candidate.setOperation(Function.OPERATION_READ);
+    candidate.setDomainId(owner.domainId());
+    candidate.setFiles(canonical);
+    candidate.setParameters(parameters);
+    candidate.setBusinessMeaning(meaning);
+    candidate.setCodeSegments(null);
+    candidate.setCodeHash(hash);
+    candidate.setExplanationVersion(Function.EXPLANATION_VERSION);
+    ReturnDef returns = new ReturnDef();
+    returns.setIsVoid(false);
+    returns.setSourceAnalysis(graph);
+    returns.setColumnLabels(FunctionPackage.extractLabels(graph));
+    candidate.setReturnDef(returns);
+    // Single readiness gate shared with newly generated and imported functions.
+    FunctionCodeExplanationValidator.requireReady(candidate, classDefs);
+
+    String reference = generations.recordAcceptedExplanation(owner, hash, Function.EXPLANATION_VERSION,
+        payload(Function.OPERATION_READ, null, meaning, graph));
+    return new ExplainedFunction(reference, null, meaning, graph, hash, Function.EXPLANATION_VERSION);
   }
 
   private static JSONObject payload(String operation, JSONArray segments, BusinessMeaning meaning, JSONObject graph) {
@@ -218,6 +268,47 @@ public class FunctionCodeExplanationServiceImpl implements FunctionCodeExplanati
         : runtime.chat(domainId, correlationId, system, input, modelId, reasoningLevel);
   }
 
+  /** Retry once when model output is truncated or not a JSON object; do not retry transport or auth failures. */
+  private JSONObject chatJsonForExplain(String domainId, String correlationId, String system, String input,
+      boolean preferLowestWhenUnset) throws Exception {
+    IllegalArgumentException lastError = null;
+    for (int attempt = 1; attempt <= MAX_MALFORMED_JSON_ATTEMPTS; attempt++) {
+      String content = chatForExplain(domainId, correlationId, system, input, preferLowestWhenUnset);
+      try {
+        return parseModelOutput(content);
+      } catch (IllegalArgumentException malformed) {
+        lastError = malformed;
+        if (attempt < MAX_MALFORMED_JSON_ATTEMPTS) {
+          log.warn("Retrying function code explanation after incomplete JSON output (attempt {}/{}): {}",
+              attempt, MAX_MALFORMED_JSON_ATTEMPTS, malformed.getMessage());
+        }
+      }
+    }
+    throw lastError;
+  }
+
+  private JSONArray chatOneShotColumns(String domainId, String correlationId, String system, String input)
+      throws Exception {
+    IllegalArgumentException lastError = null;
+    for (int attempt = 1; attempt <= MAX_MALFORMED_JSON_ATTEMPTS; attempt++) {
+      String content = chatForExplain(domainId, correlationId, system, input, true);
+      try {
+        var output = parseModelOutput(content);
+        if (!output.keySet().equals(Set.of("outputColumns"))
+            || !(output.get("outputColumns") instanceof JSONArray columns))
+          throw new IllegalArgumentException("Expected a JSON object containing only an outputColumns array");
+        return columns;
+      } catch (IllegalArgumentException malformed) {
+        lastError = malformed;
+        if (attempt < MAX_MALFORMED_JSON_ATTEMPTS) {
+          log.warn("Retrying one-shot column explanation after incomplete JSON output (attempt {}/{}): {}",
+              attempt, MAX_MALFORMED_JSON_ATTEMPTS, malformed.getMessage());
+        }
+      }
+    }
+    throw lastError;
+  }
+
   @Override
   public JSONArray explainOneShotFiles(List<FunctionFile> files, JSONObject columnLabels,
       String domainId, String correlationId, String lang) throws Exception {
@@ -272,11 +363,7 @@ public class FunctionCodeExplanationServiceImpl implements FunctionCodeExplanati
       payload.put("expectedColumnKeys", new LinkedHashSet<>(columnLabels.keySet()));
     }
     String system = OntologyGenerationPrompts.oneShotFilesColumnExplanation(lang);
-    var output = parseModelOutput(chatForExplain(domainId, correlationId, system, AgentJson.json(payload), true));
-    if (!output.keySet().equals(Set.of("outputColumns"))
-        || !(output.get("outputColumns") instanceof JSONArray columns))
-      throw new IllegalArgumentException("Expected a JSON object containing only an outputColumns array");
-    return columns;
+    return chatOneShotColumns(domainId, correlationId, system, AgentJson.json(payload));
   }
 
   @Override
@@ -319,10 +406,7 @@ public class FunctionCodeExplanationServiceImpl implements FunctionCodeExplanati
     String system = OntologyGenerationPrompts.oneShotColumnExplanation(lang);
     String input = AgentJson.json(JSONObject.of("files", files, "executedQueries", summary.queries(),
         "returnedKeys", expected, "classDef", definitions));
-    var output = parseModelOutput(chatForExplain(domainId, correlationId, system, input, true));
-    if (!output.keySet().equals(Set.of("outputColumns"))
-        || !(output.get("outputColumns") instanceof JSONArray columns))
-      throw new IllegalArgumentException("Expected a JSON object containing only an outputColumns array");
+    JSONArray columns = chatOneShotColumns(domainId, correlationId, system, input);
     var graph = FunctionCodeExplanationValidator.sourceAnalysis(columns, columnLabels, definitions);
     for (Object item : columns) {
       var column = JSONObject.from(item);

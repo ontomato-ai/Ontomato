@@ -8,11 +8,12 @@ import type {
   DashboardSaveParameters,
 } from "@ontomato/contracts/dashboard";
 import {
-  dashboardAddArtifactSchema,
   dashboardAddChartFileSchema,
-  dashboardSourceSchema,
-  type DashboardAddArtifact,
+  dashboardAddDatasetSchema,
+  dashboardCreateFromDatasetSchema,
   type DashboardAddChartFile,
+  type DashboardAddDataset,
+  type DashboardCreateFromDataset,
 } from "@ontomato/contracts/dashboard-artifacts";
 import { nodeApiGet, nodeApiPost } from "../../utils/api";
 import { workbenchContent } from "../../content";
@@ -33,9 +34,10 @@ export async function fetchDashboardGroups(id: string): Promise<Pick<DashboardGr
   return json?.data || [];
 }
 
-/** Adds a conversation dataset file to an existing dashboard group. */
-export async function addDatasetToDashboard(input: DashboardAddArtifact) {
-  await nodeApiPost("/dashboards/add-chart", dashboardAddArtifactSchema.parse(input));
+/** Adds one conversation dataset file directly as a table card into an existing dashboard group. */
+export async function addDatasetToDashboard(input: DashboardAddDataset) {
+  const json = await nodeApiPost("/dashboards/add-dataset", dashboardAddDatasetSchema.parse(input));
+  return { id: String(json?.data?.id || input.dashboardId), cardIds: (json?.data?.cardIds ?? []) as string[] };
 }
 
 /** Adds a conversation chart file, as it is, to a dashboard group or to a new dashboard of its own. */
@@ -45,11 +47,11 @@ export async function addChartFileToDashboard(input: DashboardAddChartFile) {
   return { id: String(json.data.id), name: String(json.data.name || "") };
 }
 
-/** Plans a new dashboard from conversation dataset files. */
-export async function createDashboardFromDatasets(sessionId: string, datasetArtifactIds: string[]) {
+/** Creates a new dashboard containing one table card directly from a conversation dataset file. */
+export async function createDashboardFromDataset(input: DashboardCreateFromDataset) {
   const json = await nodeApiPost(
-    "/dashboards/create-from-analysis",
-    dashboardSourceSchema.parse({ sessionId, datasetArtifactIds }),
+    "/dashboards/create-from-dataset",
+    dashboardCreateFromDatasetSchema.parse(input),
   );
   if (!json?.data?.id) throw new Error(json?.error || workbenchContent().text.createDashboardFailed);
   return { id: String(json.data.id), name: String(json.data.name || "") };

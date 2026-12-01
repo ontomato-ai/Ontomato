@@ -115,6 +115,7 @@ export { default as ConversationEntry } from "../base/ConversationEntry.vue";
 export { default as PanelData } from "../base/PanelData.vue";
 export { default as CurrentEntry } from "../base/CurrentEntry.vue";
 export { default as MetricChart } from "../base/MetricChart.vue";
+export { default as MetricTable } from "../base/MetricTable.vue";
 export { default as ScheduledTaskSummaryList } from "../base/ScheduledTaskSummaryList.vue";
 export type {
   ScheduledTaskCardActions,

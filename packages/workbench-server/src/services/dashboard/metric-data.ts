@@ -1,6 +1,7 @@
 import { validateStoredChartFile, type ChartDisplay } from "@ontomato/contracts/chart-data";
 import { z } from "zod";
 import {
+  dashboardCardKind,
   dashboardChartInputs,
   type DashboardCardRequest, type DashboardSaveParameters, type DashboardMetricOutput,
   type MetricReferenceEntry, type DashboardCardData,
@@ -66,17 +67,42 @@ export function outputMappingIssues(
 }
 
 export function requireMatchingOutput(card: MetricReferenceEntry, output: DashboardMetricOutput): void {
-  if ("chartFile" in card) {
+  const kind = dashboardCardKind(card);
+  if (kind === "chart" && "chartFile" in card) {
     const checked = validateStoredChartFile(card.chartFile.content, output.columns);
     if (!checked.ok) throw new HttpError(422, `Metric output changed; ${checked.issues.map(issue=>`${issue.path.join(".")}: ${issue.message}`).join("; ")}`, checked.code, {
       metricId:card.query.metricId,cardId:card.id,fields:checked.missingColumns,missingColumns:checked.missingColumns,issues:checked.issues,
     });
     return;
   }
+  if (kind === "table") {
+    const tableCard = card as Extract<MetricReferenceEntry, { layout?: unknown }> & {
+      sort?: Array<{ field: string; order: "asc" | "desc" }>;
+      formats?: Record<string, unknown>;
+    };
+    const columns = new Set(output.columns.map(column => column.key));
+    const issues: OutputIssue[] = [];
+    (tableCard.sort ?? []).forEach((sort, index) => {
+      if (!columns.has(sort.field))
+        issues.push({ path: ["sort", index, "field"], message: `Missing output column: ${sort.field}`, fields: [sort.field] });
+    });
+    for (const field of Object.keys(tableCard.formats ?? {})) {
+      if (!columns.has(field))
+        issues.push({ path: ["formats", field], message: `Missing output column: ${field}`, fields: [field] });
+    }
+    if (issues.length) {
+      const issue = issues[0]!;
+      throw new HttpError(422, `Metric output changed; ${issue.path.join(".")}: ${issue.message}`, "CARD_OUTPUT_MISMATCH", {
+        metricId: card.query.metricId, cardId: card.id, fields: issue.fields, issues,
+      });
+    }
+    return;
+  }
+  const metricCard = card as Extract<MetricReferenceEntry, { valueField: string }>;
   const chartType = "metric";
-  const mappings = { value: card.valueField };
+  const mappings = { value: metricCard.valueField };
   const parsed = chartFieldSchema(chartType).safeParse(mappings);
-  const issues = parsed.success ? outputMappingIssues(chartType, parsed.data, output, card)
+  const issues = parsed.success ? outputMappingIssues(chartType, parsed.data, output, metricCard)
     : parsed.error.issues.map(issue => ({
       path: ["fields", ...issue.path], message: issue.message,
       fields: issue.code === "unrecognized_keys" ? issue.keys : issue.path.map(String),
@@ -91,7 +117,7 @@ export function requireMatchingOutput(card: MetricReferenceEntry, output: Dashbo
 
 export async function ownedCard(owner: AssistantOwner, request: DashboardCardRequest) {
   const detail = await getOwnedDashboard(owner.userId, owner.domainId, request.dashboardId);
-  const card = detail.groups.flatMap(group => [...group.charts, ...group.metrics]).find(entry => entry.id === request.cardId);
+  const card = detail.groups.flatMap(group => [...group.charts, ...group.metrics, ...(group.tables ?? [])]).find(entry => entry.id === request.cardId);
   if (!card) throw new HttpError(404, "Dashboard card not found", "NOT_FOUND");
   return { detail, card };
 }

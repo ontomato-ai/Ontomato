@@ -1,11 +1,12 @@
-import type { DashboardSource } from "@ontomato/contracts/dashboard-artifacts";
+import { randomUUID } from "node:crypto";
+import { metricReferenceTableSchema, type DashboardGroup, type MetricReferenceTableEntry } from "@ontomato/contracts/dashboard";
+import type { DashboardCreateFromDataset } from "@ontomato/contracts/dashboard-artifacts";
 import { assistantService } from "../assistant/service";
 import { assistantStore, type AssistantOwner } from "../assistant/store";
 import type { AssistantCredentials } from "../../platform/agent-runtime/runtime";
 import { HttpError } from "../../utils/errors";
 import { createDashboard } from "./store";
 import { DashboardMetricClient } from "./metric-client";
-import { planReferenceDashboard } from "./reference-planning";
 import type { DashboardDatasetInput } from "./types";
 import { validatePersonalDashboardMetrics } from "./validation";
 
@@ -45,23 +46,63 @@ export async function resolveDashboardDatasets(
     const { payload } = await assistantService.dataset(sessionId, id, owner);
     requireSettleableRecipe(payload.recipe);
     datasets.push({
-      datasetKey: id, subQuestion: payload.question, data: payload.rows, columns: payload.columns,
+      datasetKey: id, title: payload.title, subQuestion: payload.question, receiptId: payload.execution?.receiptId,
+      data: payload.rows, columns: payload.columns,
       recipe: payload.recipe, source: { sessionId, artifactId: id }, ...(payload.truncation ?? {}),
     });
   }
   return { datasets };
 }
 
-export async function createDashboardFromAnalysis(
-  ownerId: string, domainId: string, body: DashboardSource, credentials: AssistantCredentials,
-) {
-  const { sessionId, datasetArtifactIds } = body;
-  const { datasets } = await resolveDashboardDatasets(sessionId, datasetArtifactIds, { userId: ownerId, domainId });
-  const client = new DashboardMetricClient(domainId, credentials);
-  const planned = await planReferenceDashboard(datasets, client);
-  await validatePersonalDashboardMetrics(planned.groups, client);
-  const detail = await createDashboard({
-    ownerId, domainId, name: planned.name, source: { sessionId }, groups: planned.groups,
+/** Directly settle one conversation dataset into a single table card without model planning. */
+export async function settleDatasetTableCard(
+  dataset: DashboardDatasetInput,
+  client: Pick<DashboardMetricClient, "settleDirect">,
+  requestedName?: string,
+): Promise<{ card: MetricReferenceTableEntry; metricName: string; settlementPath?: string }> {
+  const settled = await client.settleDirect({
+    title: dataset.title,
+    question: dataset.subQuestion,
+    recipe: dataset.recipe,
+    receiptId: dataset.receiptId,
   });
-  return { id: detail.id, name: detail.name };
+  const name = (requestedName?.trim() || dataset.title?.trim() || settled.name || dataset.subQuestion).slice(0, 120);
+  const colSpan = dataset.columns.length > 4 ? 24 : 12;
+  const card = metricReferenceTableSchema.parse({
+    id: randomUUID(),
+    name,
+    query: { kind: "metric", metricId: settled.metricId, parameters: settled.parameters },
+    source: { ...dataset.source, datasetKey: dataset.datasetKey, subQuestion: dataset.subQuestion },
+    layout: { colSpan, rowSpan: 1 },
+  });
+  return { card, metricName: settled.name, settlementPath: settled.settlementPath };
+}
+
+export async function createDashboardFromDataset(
+  ownerId: string, domainId: string, body: DashboardCreateFromDataset, credentials: AssistantCredentials,
+) {
+  const { sessionId, datasetArtifactId, name: requestedName } = body;
+  const { datasets } = await resolveDashboardDatasets(sessionId, [datasetArtifactId], { userId: ownerId, domainId });
+  const dataset = datasets[0]!;
+  const client = new DashboardMetricClient(domainId, credentials);
+  const { card, metricName, settlementPath } = await settleDatasetTableCard(dataset, client, requestedName);
+  const boardName = requestedName?.trim() || dataset.title?.trim() || metricName;
+  const group: DashboardGroup = {
+    id: randomUUID(),
+    title: boardName,
+    charts: [],
+    metrics: [],
+    tables: [card],
+  };
+  await validatePersonalDashboardMetrics([group], client);
+  const detail = await createDashboard({
+    ownerId, domainId, name: boardName, source: { sessionId, artifactId: datasetArtifactId }, groups: [group],
+  });
+  return {
+    id: detail.id,
+    name: detail.name,
+    groupId: group.id,
+    cardIds: [card.id],
+    ...(settlementPath ? { settlementPath } : {}),
+  };
 }

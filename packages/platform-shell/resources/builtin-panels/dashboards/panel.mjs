@@ -39,6 +39,7 @@ function layoutPayloadFromChange(change) {
     groups: (change?.groups ?? []).map((group) => {
       const metrics = [];
       const charts = [];
+      const tables = [];
       for (const item of group.items ?? []) {
         const entry = {
           id: cardIdFromPrimaryKey(item.primaryKey),
@@ -48,6 +49,7 @@ function layoutPayloadFromChange(change) {
           },
         };
         if (item.section === "metric") metrics.push(entry);
+        else if (item.section === "table") tables.push(entry);
         else charts.push(entry);
       }
       return {
@@ -55,6 +57,7 @@ function layoutPayloadFromChange(change) {
         title: group.title,
         metrics,
         charts,
+        tables,
       };
     }),
   };
@@ -311,6 +314,14 @@ await mountPanel({
     function cardFormats(row) {
       const raw = row?.fields?.formats;
       if (raw && typeof raw === "object" && raw.kind === "json" && raw.value && typeof raw.value === "object") {
+        return raw.value;
+      }
+      return undefined;
+    }
+
+    function cardSort(row) {
+      const raw = row?.fields?.sort;
+      if (raw && typeof raw === "object" && raw.kind === "json" && Array.isArray(raw.value)) {
         return raw.value;
       }
       return undefined;
@@ -668,6 +679,7 @@ await mountPanel({
       setCardRef,
       cardFieldString,
       cardFormats,
+      cardSort,
       getCardViewMode,
       setCardViewMode,
       toggleCardViewMode,

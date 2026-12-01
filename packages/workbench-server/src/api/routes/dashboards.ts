@@ -1,10 +1,10 @@
 import { Router, type Router as ExpressRouter } from "express";
 
 import { getOwnedDashboard, listDashboardGroups, parseDashboardInput } from "../../services/dashboard/access";
-import { createDashboardFromAnalysis } from "../../services/dashboard/create-from-analysis";
+import { createDashboardFromDataset } from "../../services/dashboard/create-from-analysis";
 import {
-  addDashboardChart,
   addDashboardChartFile,
+  addDashboardDataset,
   createDashboardDimension,
   createEmptyDashboard,
   deleteDashboardById,
@@ -21,7 +21,7 @@ import { listDashboards } from "../../services/dashboard/store";
 import { requireDomainId, credentialsFromRequest, type AuthenticatedRequest } from "../../utils/request-identity";
 import { asyncHandler } from "../utils/http";
 import { dashboardCardRequestSchema, dashboardAuthoring } from "@ontomato/contracts/dashboard";
-import { dashboardSourceSchema, dashboardAddArtifactSchema, dashboardAddChartFileSchema } from "@ontomato/contracts/dashboard-artifacts";
+import { dashboardCreateFromDatasetSchema, dashboardAddDatasetSchema, dashboardAddChartFileSchema } from "@ontomato/contracts/dashboard-artifacts";
 import { DashboardMetricClient } from "../../services/dashboard/metric-client";
 import { queryMetricCard, metricCardParameterForm, saveMetricCardParameters } from "../../services/dashboard/metric-data";
 const router: ExpressRouter = Router();
@@ -108,25 +108,25 @@ router.post(
   })
 );
 router.post(
-  "/create-from-analysis",
+  "/create-from-dataset",
   asyncHandler(async (req, res) => {
     const { userId, token, apiKey, locale } = req as AuthenticatedRequest;
-    const data = await createDashboardFromAnalysis(
+    const data = await createDashboardFromDataset(
       userId,
       requireDomainId(req as AuthenticatedRequest),
-      parseDashboardInput(dashboardSourceSchema, req.body),
+      parseDashboardInput(dashboardCreateFromDatasetSchema, req.body),
       { token, apiKey, locale }
     );
     res.json({ success: true, data });
   })
 );
 router.post(
-  "/add-chart",
+  "/add-dataset",
   asyncHandler(async (req, res) => {
     const { userId, token, apiKey, locale } = req as AuthenticatedRequest;
-    const data = await addDashboardChart(
+    const data = await addDashboardDataset(
       userId, requireDomainId(req as AuthenticatedRequest),
-      parseDashboardInput(dashboardAddArtifactSchema, req.body), { token, apiKey, locale }
+      parseDashboardInput(dashboardAddDatasetSchema, req.body), { token, apiKey, locale }
     );
     res.json({ success: true, data });
   })

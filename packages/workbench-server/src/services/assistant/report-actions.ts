@@ -104,6 +104,7 @@ export async function createDashboardFromResults(
       id: randomUUID(),
       title: chart.metric.name,
       metrics: [],
+      tables: [],
       charts: [{
         id: randomUUID(),
         name: chart.file.name.replace(/\.chart\.json$/, ""),

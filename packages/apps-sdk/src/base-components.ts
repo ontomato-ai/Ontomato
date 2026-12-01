@@ -55,6 +55,7 @@ export const baseComponents = {
   PanelData: () => import("./base/PanelData.vue").then(module => module.default),
   CurrentEntry: () => import("./base/CurrentEntry.vue").then(module => module.default),
   MetricChart: () => import("./base/MetricChart.vue").then(module => module.default),
+  MetricTable: () => import("./base/MetricTable.vue").then(module => module.default),
   ScheduledTaskSummaryList: () => import("./base/ScheduledTaskSummaryList.vue").then(module => module.default),
   EffectivePermissionsView: () => import("./base/EffectivePermissionsView.vue").then(module => module.default),
 };

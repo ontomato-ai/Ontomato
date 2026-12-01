@@ -40,6 +40,20 @@ public interface FunctionCodeExplanationService {
   ExplainedFunction explainFunction(Function function, String lang) throws Exception;
 
   /**
+   * Validate a server-recorded read-function sourceAnalysis through the same readiness and schema
+   * checks as newly generated explanations, then record a verified explanationRef for save.
+   */
+  default ExplainedFunction acceptVerifiedReadSourceAnalysis(
+      List<FunctionFile> files,
+      List<Parameter> parameters,
+      JSONObject sourceAnalysis,
+      JSONObject columnLabels,
+      Owner owner,
+      String lang) throws Exception {
+    throw new UnsupportedOperationException("acceptVerifiedReadSourceAnalysis is not implemented");
+  }
+
+  /**
    * Verify and load a previously recorded platform explanationRef for the given files & domain.
    * Re-validates that all referenced schema classes/attributes still exist in the domain.
    */

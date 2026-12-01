@@ -58,6 +58,7 @@ function planningSchema(datasets: DashboardDatasetInput[]) {
 }
 const refusalSchema = z.object({ error: z.string().min(1) }).strict();
 const logger = createLogger("dashboard-planning");
+const MAX_MODEL_FORMAT_ATTEMPTS = 2;
 
 async function model<T>(key: string, input: unknown, schema: z.ZodType<T>, locale?: string): Promise<T> {
   const outputSchema = cachedZodToJsonSchema(z.union([schema, refusalSchema]), { $refStrategy: "none" });
@@ -69,28 +70,37 @@ async function model<T>(key: string, input: unknown, schema: z.ZodType<T>, local
       + "Do not add properties outside the schema.",
     `Output JSON Schema:\n${JSON.stringify(outputSchema)}`,
   ].join("\n\n");
-  const response = await runAuxiliary({ systemPrompt, message: JSON.stringify(input) });
-  try {
-    const value = JSON.parse(cleanJsonBlock(response));
-    if (value && typeof value === "object" && "error" in value) {
-      const refused = refusalSchema.parse(value);
-      throw new HttpError(422, refused.error, "METRIC_REQUERY_REQUIRED");
+  const serializedInput = JSON.stringify(input);
+  let lastReason = "";
+  for (let attempt = 1; attempt <= MAX_MODEL_FORMAT_ATTEMPTS; attempt++) {
+    const message = attempt === 1
+      ? serializedInput
+      : `${serializedInput}\n\nPrevious output did not match the required JSON schema (${lastReason}). Return one valid JSON object matching the Output JSON Schema exactly.`;
+    const response = await runAuxiliary({ systemPrompt, message });
+    try {
+      const value = JSON.parse(cleanJsonBlock(response));
+      if (value && typeof value === "object" && "error" in value) {
+        const refused = refusalSchema.parse(value);
+        throw new HttpError(422, refused.error, "METRIC_REQUERY_REQUIRED");
+      }
+      return schema.parse(value);
+    } catch (error) {
+      if (error instanceof z.ZodError || error instanceof SyntaxError) {
+        const issues = error instanceof z.ZodError ? error.issues : undefined;
+        const reason = issues
+          ? issues.map(issue => `${issue.path.join(".") || "<root>"}: ${issue.message}`).join("; ")
+          : `JSON: ${error.message}`;
+        lastReason = reason;
+        // The shared logger retains message/error fields, not arbitrary metadata.
+        logger.warn(`Dashboard planning rejected model output: ${JSON.stringify({ stage: key, attempt, issues, rawOutput: response })}`, { error });
+        if (attempt < MAX_MODEL_FORMAT_ATTEMPTS) continue;
+        throw new HttpError(502, `Dashboard planning returned an invalid definition: ${reason}`,
+          "DASHBOARD_PLAN_INVALID", { stage: key, issues });
+      }
+      throw error;
     }
-    return schema.parse(value);
   }
-  catch (error) {
-    if (error instanceof z.ZodError || error instanceof SyntaxError) {
-      const issues = error instanceof z.ZodError ? error.issues : undefined;
-      const reason = issues
-        ? issues.map(issue => `${issue.path.join(".") || "<root>"}: ${issue.message}`).join("; ")
-        : `JSON: ${error.message}`;
-      // The shared logger retains message/error fields, not arbitrary metadata.
-      logger.warn(`Dashboard planning rejected model output: ${JSON.stringify({ stage: key, issues, rawOutput: response })}`, { error });
-      throw new HttpError(502, `Dashboard planning returned an invalid definition: ${reason}`,
-        "DASHBOARD_PLAN_INVALID", { stage: key, issues });
-    }
-    throw error;
-  }
+  throw new HttpError(502, `Dashboard planning returned an invalid definition: ${lastReason}`, "DASHBOARD_PLAN_INVALID", { stage: key });
 }
 
 export async function mapMetricFields(
@@ -151,7 +161,7 @@ export async function planReferenceDashboard(
   }
   const groups: DashboardGroup[] = [];
   for (const [groupIndex,group] of plan.groups.entries()) {
-    const result: DashboardGroup = { id: randomUUID(), title: group.title, charts: [], metrics: [] };
+    const result: DashboardGroup = { id: randomUUID(), title: group.title, charts: [], metrics: [], tables: [] };
     for (const [chartIndex,chart] of group.charts.entries()) {
       const { dataset, query, output } = await source(chart, chart.chartType);
       const mapped = await mapMetricFields(chart.chartType, chart.name, output, client.credentials.locale);

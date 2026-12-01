@@ -1,18 +1,20 @@
 import { z } from "zod";
-export const dashboardSourceSchema = z.object({
+export const dashboardCreateFromDatasetSchema = z.object({
   sessionId: z.string().uuid(),
-  datasetArtifactIds: z.array(z.string().uuid()).min(1),
+  datasetArtifactId: z.string().uuid(),
+  name: z.string().trim().min(1).optional(),
 }).strict();
-export const dashboardAddArtifactSchema = z
+export const dashboardAddDatasetSchema = z
   .object({
     sessionId: z.string().uuid(),
     datasetArtifactId: z.string().uuid(),
     dashboardId: z.string().min(1),
     groupId: z.string().min(1),
+    name: z.string().trim().min(1).optional(),
   })
   .strict();
-export type DashboardAddArtifact = z.infer<typeof dashboardAddArtifactSchema>;
-export type DashboardSource = z.infer<typeof dashboardSourceSchema>;
+export type DashboardCreateFromDataset = z.infer<typeof dashboardCreateFromDatasetSchema>;
+export type DashboardAddDataset = z.infer<typeof dashboardAddDatasetSchema>;
 
 export const dashboardChartFileSourceSchema = z.object({sessionId:z.string().uuid(),runId:z.string().uuid(),artifactId:z.string().uuid()}).strict();
 export const dashboardAddChartFileSchema = z.object({

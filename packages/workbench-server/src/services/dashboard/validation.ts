@@ -5,7 +5,7 @@ import type { DashboardMetricClient } from "./metric-client";
 
 /** Describe enforces Java's current-user execution rule, including creator-owned candidates. */
 export async function validatePersonalDashboardMetrics(groups: readonly DashboardGroup[], client: Pick<DashboardMetricClient, "describe">) {
-  for (const group of groups) for (const card of [...group.charts, ...group.metrics]) {
+  for (const group of groups) for (const card of [...group.charts, ...group.metrics, ...(group.tables ?? [])]) {
     const metric = await client.describe(card.query.metricId);
     const parameters = new Set(metric.parameterDefs.map(parameter => String(parameter.name)));
     if (Object.keys(card.query.parameters).some(name => !parameters.has(name)))

@@ -57,6 +57,11 @@ public interface MetricViewService {
 
     MetricView saveAdoptedCandidate(MetricView metric, User user, String explanationRef, String lang);
 
+    /** Find adopted candidates created by the same user in the same domain whose read Function matches codeHash. */
+    default List<MetricView> findAdoptedCandidatesByCreatorAndCodeHash(String domainId, String createdBy, String codeHash) {
+        return List.of();
+    }
+
     MetricView requireExecutable(String id, User user);
 	
 	public void delete(String id, String domainId, String lang) throws Exception;

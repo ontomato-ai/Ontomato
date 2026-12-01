@@ -34,6 +34,23 @@ it("rejects a numeric card whose metric becomes multi-row",async()=>{
   const api={describe:vi.fn().mockResolvedValue({revision:"r"}),execute:vi.fn().mockResolvedValue({columns:[{key:"value"}],rows:[{value:1},{value:2}],truncation:null})};
   await expect(queryMetricCard(owner,{dashboardId:"board",cardId:"number"},api as unknown as DashboardMetricClient)).rejects.toMatchObject({code:"CARD_OUTPUT_MISMATCH"});
 });
+it("returns columns, rows, and truncation for a table card regardless of row count",async()=>{
+  const truncation={truncated:true as const,rowLimit:500,truncationHint:"Showing first 500 rows"};
+  mocks.owned.mockResolvedValue({groups:[{id:"group",title:"Group",charts:[],metrics:[],tables:[{id:"tbl",name:"Staff",query}]}]});
+  const api={
+    describe:vi.fn().mockResolvedValue({id:"metric",name:"Metric",status:"PENDING_REVIEW",revision:"r"}),
+    execute:vi.fn().mockResolvedValue({columns:[{key:"name",label:"Name"},{key:"count",label:"Count"}],rows:[{name:"CS",count:12}],truncation}),
+  };
+  const result=await queryMetricCard(owner,{dashboardId:"board",cardId:"tbl"},api as unknown as DashboardMetricClient);
+  expect(result).toMatchObject({
+    columns:[{key:"name",label:"Name"},{key:"count",label:"Count"}],
+    rows:[{name:"CS",count:12}],
+    truncation,
+    card:{id:"tbl",name:"Staff",query},
+    metric:{id:"metric",name:"Metric",revision:"r",status:"PENDING_REVIEW"},
+  });
+  expect(result).not.toHaveProperty("file");
+});
 it("checks the target before importing and appends only the prepared drawing",async()=>{
   mocks.get.mockResolvedValueOnce(null);
   await expect(addDashboardChartFile("reader","domain",{source,target:{dashboardId:"missing",groupId:"group"}},{})).rejects.toMatchObject({status:404});

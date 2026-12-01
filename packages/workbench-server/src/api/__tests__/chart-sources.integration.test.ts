@@ -186,8 +186,8 @@ beforeEach(async () => {
   await createDashboard({
     id: source.dashboardId, ownerId: "alice", domainId: "domain", name: "Board",
     groups: [
-      { id: "group", title: "Source group", charts: [sampleCard], metrics: [] },
-      { id: "other-group", title: "Other group", charts: [{ ...sampleCard, id: "other-card", name: "Other card" }], metrics: [] },
+      { id: "group", title: "Source group", charts: [sampleCard], metrics: [], tables: [] },
+      { id: "other-group", title: "Other group", charts: [{ ...sampleCard, id: "other-card", name: "Other card" }], metrics: [], tables: [] },
     ],
   });
 });

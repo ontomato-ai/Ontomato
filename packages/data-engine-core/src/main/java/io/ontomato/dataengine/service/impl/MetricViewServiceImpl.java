@@ -421,6 +421,12 @@ public class MetricViewServiceImpl implements MetricViewService {
         && explanationService != null && draftExplanations != null) {
       draftExplanations.schedule(function, new Owner(actor.identity().userId(), domain), lang);
     }
+    if (kind == WriteKind.ADOPTION && actor != null
+        && explanationService != null && draftExplanations != null
+        && FunctionCodeExplanationValidator.ready(function)
+        && (function.getCodeSegments() == null || function.getCodeSegments().isEmpty())) {
+      draftExplanations.scheduleSegmentsBackfill(function, new Owner(actor.identity().userId(), domain), lang);
+    }
     return metric;
   }
 
@@ -701,6 +707,18 @@ public class MetricViewServiceImpl implements MetricViewService {
     var facts = storedAccess.ownerFacts();
     return definitions.allows(definitions.subject(user), new ObjectAccess(storedAccess.target(), Verb.USE,
         new OwnerFacts(facts.ownerId(), DefinitionState.DRAFT, facts.coauthorIds())));
+  }
+
+  @Override
+  public List<MetricView> findAdoptedCandidatesByCreatorAndCodeHash(String domainId, String createdBy, String codeHash) {
+    Objects.requireNonNull(domainId, "Current domain is required");
+    if (createdBy == null || codeHash == null) return List.of();
+    var rows = metricViewDao.findAdoptedCandidatesByCreatorAndCodeHash(domainId, createdBy, codeHash);
+    List<MetricView> result = new ArrayList<>(rows.size());
+    for (Object[] row : rows) {
+      result.add(hydrate(row, domainId));
+    }
+    return result;
   }
 
   @Override

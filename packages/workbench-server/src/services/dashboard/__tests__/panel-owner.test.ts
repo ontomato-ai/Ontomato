@@ -156,12 +156,14 @@ function sampleDashboard(): DashboardDetail {
             layout: { colSpan: 6, rowSpan: 2 },
           },
         ],
+        tables: [],
       },
       {
         id: "g-empty",
         title: "Empty Section",
         metrics: [],
         charts: [],
+        tables: [],
       },
     ],
   };

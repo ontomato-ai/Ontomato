@@ -646,6 +646,24 @@ const components: readonly ComponentMetadata[] = [
     ],
   }),
   defineComponentMeta({
+    componentId: "MetricTable",
+    module: "@ontomato/sdk/base",
+    exportName: "MetricTable",
+    role: "presentation",
+    group: "chart",
+    meaning:
+      "Renders a MetricView's tabular output directly in the shared TablePreview component with paging, column sorting/filtering, truncation notices, and an optional fullscreen zoom modal; use for dashboard table cards backed by a MetricView.",
+    effects: "Reads the bound MetricView `result` datum as the reader; writes nothing.",
+    bindsElement: ["MetricView:*"],
+    data: {
+      result: { results: ["platform:MetricView/Output"], required: true },
+    },
+    configProps: [
+      "title", "metricOverride", "formats", "sort", "allowZoom", "zoomed", "tableMaxRows", "pageSize",
+      "truncationDisplay", "minHeight",
+    ],
+  }),
+  defineComponentMeta({
     componentId: "GraphCanvas",
     module: "@ontomato/sdk/base",
     exportName: "GraphCanvas",

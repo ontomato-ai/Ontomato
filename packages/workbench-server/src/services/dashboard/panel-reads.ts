@@ -1,11 +1,13 @@
 import { runtimeJsonObjectSchema, type RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values";
 import {
+  dashboardCardKind,
   dashboardCardMetricParameters,
   dashboardCardPrimaryKey,
   dashboardMetricDescriptionSchema,
   dashboardMetricOutputSchema,
   dashboardParameterFormSchema,
   parseDashboardCardPrimaryKey,
+  type DashboardCardKind,
   type DashboardDetail,
   type DashboardGroup,
   type DashboardMetricDescription,
@@ -40,13 +42,15 @@ import { listDashboards } from "./store";
 function findCardWithGroup(
   detail: DashboardDetail,
   cardId: string,
-): { group: DashboardGroup; groupIndex: number; card: MetricReferenceEntry; kind: "chart" | "metric" } | null {
+): { group: DashboardGroup; groupIndex: number; card: MetricReferenceEntry; kind: DashboardCardKind } | null {
   for (let groupIndex = 0; groupIndex < detail.groups.length; groupIndex += 1) {
     const group = detail.groups[groupIndex]!;
     const metric = group.metrics.find(entry => entry.id === cardId);
     if (metric) return { group, groupIndex, card: metric, kind: "metric" };
     const chart = group.charts.find(entry => entry.id === cardId);
     if (chart) return { group, groupIndex, card: chart, kind: "chart" };
+    const table = (group.tables ?? []).find(entry => entry.id === cardId);
+    if (table) return { group, groupIndex, card: table, kind: "table" };
   }
   return null;
 }
@@ -88,8 +92,8 @@ function dashboardCardRecord(
   locale?: string,
   favorited = false,
 ): PanelRecord {
-  const isChart = "chartFile" in card;
-  const colSpan = card.layout?.colSpan ?? (isChart ? 12 : 3);
+  const kind = dashboardCardKind(card);
+  const colSpan = card.layout?.colSpan ?? (kind === "metric" ? 3 : 12);
   const rowSpan = card.layout?.rowSpan ?? 1;
   const primaryKey = dashboardCardPrimaryKey({ dashboardId: detail.id, cardId: card.id });
   const openPath = `/dashboards?dashboardId=${encodeURIComponent(detail.id)}&cardId=${encodeURIComponent(card.id)}`;
@@ -97,7 +101,7 @@ function dashboardCardRecord(
     cardId: card.id,
     dashboardId: detail.id,
     name: card.name,
-    kind: isChart ? "chart" : "metric",
+    kind,
     groupId: group.id,
     groupTitle: group.title,
     groupIndex,
@@ -108,14 +112,17 @@ function dashboardCardRecord(
     hasParameters: Object.keys(card.query.parameters).length > 0,
     favorite: favorited,
   };
-  if (isChart) {
+  if (kind === "chart" && "chartFile" in card) {
     const firstSeries = card.chartFile.content.series[0] as { type?: unknown } | undefined;
     const chartType = typeof firstSeries?.type === "string" && firstSeries.type.length > 0 ? firstSeries.type : undefined;
     if (chartType) fields.chartType = chartType;
     fields.chartFile = { kind: "json", value: card.chartFile };
-  } else {
+  } else if (kind === "metric" && "valueField" in card) {
     fields.valueField = card.valueField;
     if (card.unit !== undefined && card.unit.length > 0) fields.unit = card.unit;
+    if (card.formats !== undefined) fields.formats = { kind: "json", value: card.formats };
+    if (card.sort !== undefined) fields.sort = { kind: "json", value: card.sort };
+  } else if (!("chartFile" in card)) {
     if (card.formats !== undefined) fields.formats = { kind: "json", value: card.formats };
     if (card.sort !== undefined) fields.sort = { kind: "json", value: card.sort };
   }
@@ -133,7 +140,7 @@ function dashboardCardRecord(
     },
     outputs: {
       name: card.name,
-      kind: isChart ? "chart" : "metric",
+      kind,
       metricId: card.query.metricId,
       openPath,
       favorited,
@@ -184,7 +191,7 @@ export function createDashboardReadAdapter(owner: ProductOwner, viewer: Assistan
         readFavoriteKeySet(owner),
       ]);
       const groupCount = detail.groups.length;
-      const cardCount = detail.groups.reduce((count, group) => count + group.charts.length + group.metrics.length, 0);
+      const cardCount = detail.groups.reduce((count, group) => count + group.charts.length + group.metrics.length + (group.tables ?? []).length, 0);
       const favorited = favoriteKeys.has(favoriteTargetKey(DASHBOARD, detail.id));
       const openPath = `/dashboards?dashboardId=${encodeURIComponent(detail.id)}`;
       return {
@@ -206,6 +213,7 @@ export function createDashboardReadAdapter(owner: ProductOwner, viewer: Assistan
               order,
               metricCount: group.metrics.length,
               chartCount: group.charts.length,
+              tableCount: (group.tables ?? []).length,
             })),
           },
         },
@@ -238,6 +246,10 @@ export function createDashboardReadAdapter(owner: ProductOwner, viewer: Assistan
           rows.push(dashboardCardRecord(detail, group, groupIndex, card, order, locale, favorited));
         });
         group.charts.forEach((card, order) => {
+          const favorited = favoriteKeys.has(favoriteTargetKey(DASHBOARD_CARD, dashboardCardPrimaryKey({ dashboardId: detail.id, cardId: card.id })));
+          rows.push(dashboardCardRecord(detail, group, groupIndex, card, order, locale, favorited));
+        });
+        (group.tables ?? []).forEach((card, order) => {
           const favorited = favoriteKeys.has(favoriteTargetKey(DASHBOARD_CARD, dashboardCardPrimaryKey({ dashboardId: detail.id, cardId: card.id })));
           rows.push(dashboardCardRecord(detail, group, groupIndex, card, order, locale, favorited));
         });
@@ -401,7 +413,9 @@ export function createDashboardCardOwnerReadAdapter(owner: ProductOwner, viewer:
       if (!found) throw new HttpError(404, "Dashboard card not found", "NOT_FOUND");
       const order = found.kind === "metric"
         ? found.group.metrics.findIndex(item => item.id === cardId)
-        : found.group.charts.findIndex(item => item.id === cardId);
+        : found.kind === "table"
+          ? (found.group.tables ?? []).findIndex(item => item.id === cardId)
+          : found.group.charts.findIndex(item => item.id === cardId);
       const favorited = favoriteKeys.has(favoriteTargetKey(DASHBOARD_CARD, dashboardCardPrimaryKey({ dashboardId, cardId })));
       return dashboardCardRecord(detail, found.group, found.groupIndex, found.card, Math.max(0, order), locale, favorited);
     },

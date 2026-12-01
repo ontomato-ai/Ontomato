@@ -140,6 +140,7 @@ function inferCardKind(card) {
         ? fields.cardKind
         : (typeof fields?.kind === "string" ? fields.kind : ""));
   if (rawKind.toLowerCase() === "chart") return "chart";
+  if (rawKind.toLowerCase() === "table") return "table";
   if (rawKind.toLowerCase() === "metric") return "metric";
   return fields?.chartFile !== undefined ? "chart" : "metric";
 }

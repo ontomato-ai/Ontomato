@@ -244,6 +244,30 @@ public class MetricViewDao extends BaseDao {
         return oList;
 	}
 
+	/** Find adopted pending-review metrics owned by the exact same creator and domain whose read Function matches codeHash. */
+	public List<Object[]> findAdoptedCandidatesByCreatorAndCodeHash(String domainId, String createdBy, String codeHash) {
+		if (domainId == null || createdBy == null || codeHash == null
+				|| !assetLookupPolicy.shouldQuery(jdbcTemplate, TABLE_NAME)) {
+			return List.of();
+		}
+		String selectCols = java.util.Arrays.stream(COLUMNS.split(", "))
+				.map(col -> "m." + col)
+				.collect(java.util.stream.Collectors.joining(", "));
+		List<Object[]> list = jdbcTemplate.query(
+				"SELECT " + selectCols + " FROM " + TABLE_NAME + " m "
+						+ "JOIN \"function\" f ON f.id = m.function_id AND f.domain_id = m.domain_id "
+						+ "WHERE m.domain_id = ? AND m.type = 'GENERAL' AND m.status = ? AND m.adopted = true "
+						+ "AND m.created_by = ? AND f.operation = ? AND f.code_hash = ? "
+						+ "ORDER BY m.modify_timestamp DESC",
+				(rs, rowNum) -> mapRowWithFunctionId(rs),
+				domainId, MetricView.STATUS_PENDING_REVIEW, createdBy, Function.OPERATION_READ, codeHash);
+		for (Object[] row : list) {
+			MetricView metric = (MetricView) row[0];
+			metric.setBindings(bindings(metric.getId()));
+		}
+		return list;
+	}
+
 	public List<MetricView> provenanceCandidates(String domainId, Set<String> memberIds) {
 		if (!assetLookupPolicy.shouldQuery(jdbcTemplate, TABLE_NAME)) return List.of();
 		var ids = memberIds.toArray();
