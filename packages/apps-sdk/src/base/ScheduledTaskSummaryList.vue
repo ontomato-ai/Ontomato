@@ -149,6 +149,7 @@ function parseTaskRecord(row: PlatformObjectRecord): ScheduledTaskSummaryItem {
       statusCode: readStr(row, "status"),
       version: typeof version === "number" ? version : null,
       executorId: readStr(row, "executorId"),
+      executorName: readStr(row, "executorName") ?? readStr(row, "executorId"),
       reviewedBy: readStr(row, "reviewedBy"),
       coauthorIds: readStr(row, "coauthorIds"),
       description: readStr(row, "settings", "description") ?? row.subtitle,
@@ -558,10 +559,9 @@ async function dispatchCardOperation(task: ScheduledTaskSummaryItem, name: strin
             <p>
               <span>{{ runStatus(task) }}</span>
               <span v-if="task.lastRunFinishedAt || task.lastRunStartedAt">{{ formatDate((task.lastRunFinishedAt || task.lastRunStartedAt)!) }}</span>
-              <span v-if="task.revision != null" :title="task.row?.fieldLabels?.revision">{{ '#' + task.revision }}</span>
             </p>
-            <p v-if="task.executorId || task.reviewedBy || task.coauthorIds" class="sdk-sts-card-governance">
-              <span v-if="task.executorId">{{ task.row?.fieldLabels?.executorId ?? t('platformSchedules.panelFields.executorId') }}: {{ task.executorId }}</span>
+            <p v-if="task.executorName || task.reviewedBy || task.coauthorIds" class="sdk-sts-card-governance">
+              <span v-if="task.executorName">{{ task.row?.fieldLabels?.executorName ?? task.row?.fieldLabels?.executorId ?? t('platformSchedules.panelFields.executorId') }}: {{ task.executorName }}</span>
               <span v-if="task.reviewedBy">{{ task.row?.fieldLabels?.reviewedBy ?? t('platformSchedules.panelFields.reviewedBy') }}: {{ task.reviewedBy }}</span>
               <span v-if="task.coauthorIds">{{ task.row?.fieldLabels?.coauthorIds ?? t('platformSchedules.panelFields.coauthorIds') }}: {{ task.coauthorIds }}</span>
             </p>

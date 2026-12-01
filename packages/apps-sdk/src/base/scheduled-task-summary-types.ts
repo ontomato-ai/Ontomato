@@ -30,6 +30,7 @@ export interface ScheduledTaskSummaryItem {
   readonly statusCode?: string | null;
   readonly version?: number | null;
   readonly executorId?: string | null;
+  readonly executorName?: string | null;
   readonly reviewedBy?: string | null;
   readonly coauthorIds?: string | null;
   readonly description?: string | null;
