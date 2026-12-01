@@ -10,6 +10,13 @@
     overflow: hidden;
     container: ops-cases-page / inline-size;
   }
+  .ops-cases-toolbar {
+    display: flex;
+    flex: 0 0 auto;
+    justify-content: flex-end;
+    padding: var(--spacing-md) var(--page-gutter) 0;
+    box-sizing: border-box;
+  }
   .ops-cases-page-actions {
     display: inline-flex;
     flex: 0 0 auto;
@@ -164,17 +171,15 @@
 
 <div id="app" v-cloak>
   <div ref="panelRootRef" class="ops-cases-page">
-  <page-header :title="t('panel.title')">
-    <template #actions>
-      <div class="ops-cases-page-actions">
-        <projection slot="createCaseSet" @done="onCreateDone"></projection>
-        <sdk-button @click="openImport">{{ t("panel.import") }}</sdk-button>
-        <sdk-button text :aria-label="t('panel.refresh')" @click="refresh">
-          {{ t("panel.refresh") }}
-        </sdk-button>
-      </div>
-    </template>
-  </page-header>
+  <div class="ops-cases-toolbar">
+    <div class="ops-cases-page-actions">
+      <projection slot="createCaseSet" @done="onCreateDone"></projection>
+      <sdk-button @click="openImport">{{ t("panel.import") }}</sdk-button>
+      <sdk-button text :aria-label="t('panel.refresh')" @click="refresh">
+        {{ t("panel.refresh") }}
+      </sdk-button>
+    </div>
+  </div>
 
   <div class="ops-cases-body">
     <two-pane-layout

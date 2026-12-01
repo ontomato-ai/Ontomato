@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, ref } from "vue";
 import { CalendarClock, Check, ExternalLink, SquarePen, Trash2, MoreHorizontal, Pencil, X } from "lucide-vue-next";
 import type { AgentHostAgent, AgentHostSession } from "@ontomato/contracts/agent-host";
 import type { ShellBottomEntry, ShellLabels, ShellWorkbenchDeclaration } from "../types";
+import { writtenText } from "../page-context";
 import { featureIcon } from "../icons";
 import AgentPicker from "./AgentPicker.vue";
 
@@ -74,6 +75,22 @@ const emit = defineEmits<{
 }>();
 /** The pages the column offers as entries; a page the host only opens beside the conversation is not one. */
 const listedFeatures = computed(() => props.workbench.features.filter((feature) => feature.listed !== false));
+/*
+ * A conversation's title is its first message as stored, and a message written beside a page ends with the page's
+ * context line — the agent's, not the reader's. The bubble already hides it there; the row, the rename draft and the
+ * delete confirmation name the conversation by what the reader actually wrote, with the same reader-side reading.
+ */
+const written = (text: string) => writtenText(text, {
+  page: props.labels.pageContext,
+  pageAddress: props.labels.pageContextAddress,
+  selection: props.labels.selectionContext,
+  highlight: props.labels.highlightContext,
+  state: props.labels.stateContext,
+  forms: props.labels.formsContext,
+  file: props.labels.fileContext,
+  closed: props.labels.pageContextClosed,
+}).trim();
+const sessionTitle = (session: AgentHostSession) => written(session.title) || session.title;
 const deletingSession = ref<AgentHostSession | null>(null);
 const deleteDialog = ref<HTMLDialogElement | null>(null);
 const sessionMenu = ref<string | null>(null);
@@ -137,7 +154,7 @@ async function toggleSessionMenu(id: string, event: MouseEvent) {
 function beginRename(session: AgentHostSession) {
   closeSessionMenu();
   editingSession.value = session.id;
-  draftTitle.value = session.title;
+  draftTitle.value = sessionTitle(session);
   void nextTick(() => {
     renameDialog.value?.showModal?.();
     const input = renameDialog.value?.querySelector<HTMLInputElement>('input');
@@ -286,7 +303,7 @@ onBeforeUnmount(() => {
               @click="emit('selectSession', session.id)"
             >
               <span v-if="session.latestRun?.status === 'running' || session.latestRun?.delegatedRunning" class="running" aria-hidden="true" />
-              <span class="session-title">{{ session.title || labels.newConversation }}</span>
+              <span class="session-title">{{ session.title ? sessionTitle(session) : labels.newConversation }}</span>
               <span
                 v-if="session.origin === 'scheduled'"
                 class="session-origin"
@@ -343,7 +360,7 @@ onBeforeUnmount(() => {
     <dialog v-if="deletingSession" ref="deleteDialog" class="rename-dialog delete-dialog" :aria-label="labels.deleteConfirm" aria-describedby="delete-session-title" @cancel.prevent="cancelDelete">
       <form class="rename-form" @submit.prevent="confirmDelete">
         <header><h2>{{ labels.deleteConfirm }}</h2><button type="button" class="dialog-close" :aria-label="labels.close" @click="cancelDelete"><X :size="18" /></button></header>
-        <div id="delete-session-title" class="delete-body">{{ deletingSession.title || labels.newConversation }}</div>
+        <div id="delete-session-title" class="delete-body">{{ deletingSession.title ? sessionTitle(deletingSession) : labels.newConversation }}</div>
         <footer><button type="button" class="dialog-action delete-cancel" @click="cancelDelete">{{ labels.cancel }}</button><button type="submit" class="dialog-action delete-confirm">{{ labels.deleteSession }}</button></footer>
       </form>
     </dialog>
