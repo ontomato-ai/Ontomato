@@ -12,6 +12,7 @@ import { panelMemberKey, useMemberData, useMemberOutput, useMemberParam, useMemb
 import type { PlatformObjectRecord } from "../panel/platform-objects";
 import { stateObject, type PanelFieldValue } from "../panel/state";
 import { useDataStateLabels } from "./data-state-labels";
+import { resolveLocalizedText } from "./localized-text";
 import ObjectListRowActions, { type ResolvedRowActionItem } from "./ObjectListRowActions.vue";
 import { matchesRowActionWhen, resolveRowOperationParams, resolveRowOperationTarget } from "./object-list-actions";
 import { formatOperationOutcome, type OperationOutcome } from "./operation-dispatch";
@@ -39,7 +40,7 @@ const props = withDefaults(
     resolveLabel?: string;
     /** Whether to display the conditional inline resolve button on rows requiring intervention (default `true`). */
     showResolveAction?: boolean;
-    /** Optional empty state message when no tasks require attention. */
+    /** Optional panel message key or literal empty state message when no tasks require attention. */
     emptyText?: string;
   }>(),
   {
@@ -240,9 +241,21 @@ if (member) {
   useMemberOutput("resultCount", () => categorized.value.results.length);
 }
 
-const labels = useDataStateLabels(() => props.emptyText || (presentation.value === "cards"
-  ? t("platformSchedules.empty.none")
-  : isZh.value ? "暂无需要关注的定时任务" : "No scheduled tasks require attention"));
+const resolvedEmptyText = computed(() => {
+  if (props.emptyText) {
+    return resolveLocalizedText({
+      key: props.emptyText,
+      locale: locale.value,
+      panelText: panel?.t,
+      t: (key) => t(key),
+      te: (key) => te(key),
+    });
+  }
+  return presentation.value === "cards"
+    ? t("platformSchedules.empty.none")
+    : isZh.value ? "暂无需要关注的定时任务" : "No scheduled tasks require attention";
+});
+const labels = useDataStateLabels(() => resolvedEmptyText.value);
 
 function statusDotClass(task: ScheduledTaskSummaryItem): string {
   if (isRunning(task)) return "is-running";
@@ -598,7 +611,7 @@ async function dispatchCardOperation(task: ScheduledTaskSummaryItem, name: strin
         </div>
 
         <p v-if="categorized.groups.length === 0" class="sdk-sts-empty">
-          {{ emptyText || translate("ontology.productHomeNoInterventionTasks", isZh ? "暂无需要关注的定时任务" : "No scheduled tasks require attention") }}
+          {{ resolvedEmptyText }}
         </p>
 
         <div
