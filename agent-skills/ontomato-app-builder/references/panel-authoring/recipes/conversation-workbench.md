@@ -21,7 +21,7 @@ A conversation workbench is normally four cooperating members plus application-s
    - `workspaceId`: a workspace UUID or the literal `"none"`.
 
    A row's `primaryKey` is the chat session ID for both user-started and scheduled-origin sessions. Bind row activation with `@choose` and write that key to the chat's `sessionId` state. Useful row fields include `title`, `agentId`, `agentName`, `agentKind`, `origin`, `workspaceId`, `createdAt`, `updatedAt`, `favorite`, `status`, `running`, `runningStatus`, and `latestRun`. The owner output `openPath` is the platform conversation shell's address; an embedded workbench normally uses the session identity itself instead of navigating there.
-3. **Conversation center** — an `AgentChat` projection. Declare its initial selection in `conversationEntry`. Bind `agentTarget` and `sessionTarget` to the selected objects, `agentId` and `sessionId` to their deep-link keys, and `artifact` to the preview selection. Set `"pageComposer": "none"` on the application entry. The chat owns platform session history; the panel must not duplicate it. Opening a cross-agent historical session makes the chat emit `update:agentId`.
+3. **Conversation center** — an `AgentChat` projection. Declare its initial selection in `conversationEntry`. Bind `agentTarget` and `sessionTarget` to the selected objects, `agentId` and `sessionId` to their deep-link keys, and `artifact` to the preview selection. Set `"pageComposer": "none"` on the application entry. The chat owns platform session history; the panel must not duplicate it. Opening a cross-agent historical session makes the chat emit `update:agentId`. Enable `config.resultActions` only when the application offers the built-in PDF, dashboard, or PPT follow-up actions.
 4. **Artifact preview beside the conversation** — an `AgentArtifactPreview` projection whose `artifact` input and output are bound to the same panel state as the chat's `artifact` port. Artifact cards in the conversation emit a serializable `{ sessionId, runId, path, title? }` target; the preview resolves content through the signed-in reader's chat host.
 5. **Scheduled-task creation** — nest the platform schedules panel `builtin-product-scheduled-tasks` and bind its public state. This reuses the owner's real create form, validation, permission checks, and result handling instead of copying them.
 
@@ -301,7 +301,8 @@ Read `sdk read docs/components/AgentChat.md` and `AgentArtifactPreview.md` befor
 
 - `#welcome` and `#conversation-empty` customize the first visible state without replacing the conversation.
 - `#message-actions` renders in the response footer and receives the standard message context, including the run and session identifiers. For actions on a committed workspace revision, use the named `workspaceCommit` when present.
-- `#artifact-link` customizes Markdown artifact cards and `#artifact` customizes the rendered body. Render `<component :is="scope.fallback.component" v-bind="scope.fallback.props" />` for artifacts using the platform rendering. `#artifact-actions` adds controls and receives `{ artifact, title, caption? }`.
+- `#artifact-link` customizes Markdown artifact cards and `#artifact` customizes the rendered body. Render `<component :is="scope.fallback.component" v-bind="scope.fallback.props" />` for artifacts using the platform rendering.
+- `#artifact-actions` receives `{ artifact, title, caption? }`. A custom slot replaces the host-provided artifact action component. When host actions are sufficient, omit the slot; both `AgentChat` and `AgentArtifactPreview` then render the host component supplied by the mounted conversation.
 - On `AgentChat`, `customInput(text) => boolean` selects which user messages use `#input`. The slot receives `{ inputId, text, queued, run, preparationFailed }`. `inlineArtifactAlreadyShown(runId, path)` can reduce a Markdown artifact link to its label when the application already renders that artifact inline.
 - Both components accept `artifactRenderers` for body renderer overrides by path pattern or extension. Pass these overrides and the chat predicates through the placement's runtime `:values`. `AgentArtifactPreview` also accepts an optional `continueConversation(message): Promise<void>` callback through `:values` for renderers that request continuation. Back that callback with the application's declared session operation.
 - `#header-actions` exposes the current session ID, agent ID, title, origin, whether an initial instruction exists, and the initial-instruction reader.
@@ -318,22 +319,37 @@ For automatic preview, consider completions for the selected session and apply t
 
 To restore historical reports, page the selected session's `history` read using `before` to enumerate its `runs`. Read `runArtifacts({ runId })` on that session for each relevant run and surface read failures. Pass the selected report target to `AgentArtifactPreview` to resolve through the host by `sessionId`, `runId`, and `path`. `latestRun` covers only one run and cannot establish the session's report history.
 
-## Example: report actions and PPT generation
+## Conversation result actions
 
-The platform supplies general artifact links, renderers, previews, downloads, and declared session operations. DataAgent owns its PPT form, cover semantics, prompt, progress, result recognition, and retry. Presentations use the same artifact hooks and download naming as other files.
+The current `AgentChat` has a built-in reply action row for PDF, dashboard, and PPT delivery. Enable it with
+`config: { "resultActions": true }`. It applies to assistant replies in the selected session and does not replace the
+normal artifact cards, previews, or download control.
 
-1. Add report controls in `AgentArtifactPreview`'s `#artifact-actions` slot for the resolved report. Bind each report operation to the authorized `platform:AgentSession` object that owns that artifact. For PDF and dashboard actions, pass the artifact's `id` as `artifactId`.
+Declare the owner operations on the chat projection when those direct actions are supported:
 
-   | Control | Member operation and input |
-   | --- | --- |
-   | Download PDF | Bind `agentSessions.downloadReportPdf` and run it with `{ artifactId }`. The SDK saves the returned PDF. |
-   | Create dashboard | Bind `agentSessions.createReportDashboard` and run it with `{ artifactId, name }`. Use the created dashboard reference from the successful receipt. |
-   | Stage a cover file | Bind `agentSessions.stageFile` to a `FileUploadControl` projection. The platform operation is a targeted `batch: false` upload with input `file`, explicit `accept: "any"`, and a size limit. Read `response.outcome.data.path` on `@uploaded`. The platform assigns the path relative to the session workspace. The input takes only the uploaded file. |
+| Control | Operation on the selected session | Input |
+| --- | --- | --- |
+| Download PDF | `downloadReportPdf` | `{ artifactId }` from the reply's report artifact |
+| Create dashboard | `createReportDashboard` | `{ artifactId, name }`; use the successful receipt's created dashboard reference |
 
-   Cover staging and dashboard creation run in the formal host. Candidate preview cannot execute these report writes.
+If `downloadReportPdf` or `createReportDashboard` is not declared, the built-in control requests a new run through the
+same chat `send` operation instead. The request text is generated from the report artifact or reply text. The same
+fallback drives PPT. This requires the selected session, an idle chat, and a send receipt whose delivery is a run; a
+receipt without a new run is not success.
 
-2. On PPT form submission, build the application prompt from the report and options, including the returned cover path if supplied. With the report's session selected, call the declared `chat.send` binding using `usePanelOperation("chat", "send", { entry: false }).run({ message })` from the panel. Create the operation handle in synchronous `setup()`; `entry: false` keeps this form submit from registering a separate page action. Check the operation receipt and its returned delivery before showing a run as started. Use the same binding for an explicit retry.
-3. Pass the application's PPT prompt predicate as `customInput` and render the progress or error card in `#input` using `input.run` and `input.preparationFailed`. Recognize a result using the application's naming rule, such as a same-directory, same-stem `.pptx` in the run artifacts. Use the generic `#artifact-link` fallback or render the application's own card. The platform provides no dedicated PPT card.
+For an application-specific button, call the projection ref's
+`component.requestArtifactAction(message)`. It applies the same session, busy-state, refusal, and new-run admission.
+The app can then render its own progress and error UI in `#message-actions` or `#input`.
+
+Use a custom `AgentArtifactPreview` or `AgentChat` `#artifact-actions` slot only when the application needs extra or
+different presentation. A custom slot takes precedence over the host's artifact action component. Do not copy the host
+buttons into the slot merely to restyle them.
+
+If the application stages a cover file for a custom PPT flow, bind `agentSessions.stageFile` to a
+`FileUploadControl` projection. It is a targeted `batch: false` upload with input `file`, explicit `accept: "any"`, and
+a size limit. Read `response.outcome.data.path` on `@uploaded`; the platform assigns the path relative to the session
+workspace. Cover staging, dashboard creation, and generated result actions run in the formal host. Candidate preview
+cannot execute these report writes.
 
 ## Scheduled task creation from a session
 

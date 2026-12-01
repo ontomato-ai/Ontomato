@@ -63,6 +63,17 @@ The `head` trigger fits the selected agent's name and chevron. Long names trunca
 For a separate heading, read `selectedAgentDisplay` for the active conversation's matching agent. This read-only output carries `{ id, name, icon }` for the selected authorized row or `null`. Keep the chooser's menu bound to its own candidates.
 See the [conversation workbench recipe](references/panel-authoring/recipes/conversation-workbench.md).
 
+For reply delivery controls, set `AgentChat` `config.resultActions: true`. When the selected session projection also
+declares `downloadReportPdf` and `createReportDashboard`, the built-in action row calls those owner operations. If an
+owner operation is absent, the same control uses `requestArtifactAction` to request a new run through the declared
+`send` operation; that request is available only while a session is selected, the chat is not busy, and the send is
+accepted as a run. PPT follows this same request path. The projection ref exposes
+`component.requestArtifactAction(message)` for an application-specific control that needs the same admission.
+
+`AgentChat` and `AgentArtifactPreview` use the host-provided artifact action component by default. A custom
+`#artifact-actions` slot takes precedence; omit the slot when the host actions are sufficient, and do not duplicate
+them inside a custom slot. See [conversation result actions](references/panel-authoring/recipes/conversation-workbench.md#conversation-result-actions).
+
 For a management page, pick a [page template](references/templates/README.md) (prefer
 [two-entry-catalog-detail](references/templates/two-entry-catalog-detail/README.md) for multi-column catalogs with
 full-width detail), read the [management page wiring recipes](references/management-pages.md), or run `panel scaffold`.
