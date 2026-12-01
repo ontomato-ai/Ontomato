@@ -32,7 +32,7 @@ Inline cards independently observe `AgentSession.taskProcess` with the parent se
 card's task ID. Workbench resolves the child through the runtime's delegation authorization and
 delivers its visible process, with a cursor for resuming that observation. Page-backed work links
 to its declared page. Opening and continuing another host's conversation belongs to
-[platform assistants and page activation](https://infohub.eloyzh.de/o/work_item-89187650).
+platform assistants and page activation.
 
 The product-external task snapshot/events expose the same provider delivery: status,
 process, result references, file references and questions.

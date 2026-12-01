@@ -100,8 +100,8 @@ included here. The controller explicitly accepted this consequence.
   implementation commit. Superseded Java model tests are replaced with tests at
   the new owner; Embedding regression coverage remains.
 
-No main-checkout edits, service startup, image build, remote access, push or
-InfoHub edits are part of this executor's scope.
+No main-checkout edits, service startup, image build, remote access, or push
+actions are part of this executor's scope.
 
 ## Verification and acceptance
 

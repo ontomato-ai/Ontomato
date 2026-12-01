@@ -198,7 +198,7 @@ test("rejects a source root without the three root metadata files", (t) => {
   );
 });
 
-test("rejects an unknown workspace source and a root that is not a Git work tree root", (t) => {
+test("rejects an unknown workspace source, a root outside Git, and a subdirectory without root metadata", (t) => {
   const fixture = workspaceFixture(t);
   const sources = sourcesOf(fixture);
   assert.throws(
@@ -208,8 +208,50 @@ test("rejects an unknown workspace source and a root that is not a Git work tree
   const nested = join(fixture.publicRoot, "apps");
   assert.throws(
     () => collect([{ id: "enterprise", root: nested }], "enterprise", join(fixture.dir, "c2")),
-    /must be a Git work tree root/,
+    /missing root metadata package\.json/,
   );
+  const outsideGit = mkdtempSync(join(tmpdir(), "p4-n4a-nogit-"));
+  t.after(() => rmSync(outsideGit, { recursive: true, force: true }));
+  assert.throws(
+    () => collect([{ id: "enterprise", root: outsideGit }], "enterprise", join(fixture.dir, "c3")),
+    /not a git repository/i,
+  );
+});
+
+test("collects metadata and workspace sources from sibling subdirectories of a single Git work tree", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "p4-n4a-mono-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const mono = join(dir, "OntoPlato");
+  mkdirSync(mono, { recursive: true });
+  git(mono, "init", "-q", "-b", "main");
+  text(join(mono, ".gitignore"), "node_modules/\n.build/\n");
+
+  const publicRoot = join(mono, "ontomato");
+  const platformRoot = join(mono, "platform");
+  for (const [root, name] of [[publicRoot, "ontomato"], [platformRoot, "enterprise"]]) {
+    json(join(root, "package.json"), { name, private: true });
+    text(join(root, "pnpm-workspace.yaml"), 'packages:\n  - "packages/*"\n  - "apps/*"\n');
+    text(join(root, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n");
+  }
+  json(join(publicRoot, "packages/core/package.json"), { name: "@ontomato/core" });
+  text(join(publicRoot, "packages/core/src/index.ts"), "export const core = 1;\n");
+  json(join(platformRoot, "apps/workbench/package.json"), { name: "@enterprise/workbench" });
+  text(join(platformRoot, "apps/workbench/src/index.ts"), "export const app = 1;\n");
+  commit(mono, "single repo layout");
+
+  const context = join(dir, "context");
+  const app = {
+    workspaceId: "enterprise",
+    appImporter: "apps/workbench",
+    sources: [
+      { id: "enterprise", root: platformRoot },
+      { id: "ontomato", root: publicRoot },
+    ],
+  };
+  const record = collectMetadataContext({ ...app, destination: context });
+  copyWorkspaceWithInstallMetadata(app, context, record);
+  assert.equal(existsSync(join(context, "workspace/enterprise/apps/workbench/src/index.ts")), true);
+  assert.equal(existsSync(join(context, "workspace/ontomato/packages/core/src/index.ts")), true);
 });
 
 test("rejects unsafe or duplicate source ids", (t) => {

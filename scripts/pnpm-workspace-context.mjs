@@ -72,7 +72,7 @@ function sourceMetadata(root) {
   return {
     facts: {
       head: git(root, ["rev-parse", "HEAD"]).trim(),
-      worktreeDirty: git(root, ["status", "--porcelain", "-z"]).length > 0,
+      worktreeDirty: git(root, ["status", "--porcelain", "-z", "--", "."]).length > 0,
       candidates,
     },
     contents,
@@ -82,7 +82,9 @@ function sourceMetadata(root) {
 function resolveSourceRoot(root) {
   const real = realpathSync(root);
   const top = realpathSync(git(real, ["rev-parse", "--show-toplevel"]).trim());
-  if (top !== real) throw new Error(`source root must be a Git work tree root: ${root}`);
+  const rel = relative(top, real);
+  if (rel.startsWith("..") || isAbsolute(rel))
+    throw new Error(`source root must be inside a Git work tree: ${root}`);
   return real;
 }
 

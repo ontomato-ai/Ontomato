@@ -59,4 +59,4 @@ checks, lint and both Maven compiles. No exception matrix.
 Controller owns main-directory page → selection → actual tool call, the unselected
 comparison, image builds and registry smoke. Host proxy, PI state and artifact
 Markdown stay unchanged. Merge against whichever concurrent module enters develop
-first. Report InfoHub state/release-conversion follow-up to the controller.
+first. Report state and release-conversion follow-up to the controller.
