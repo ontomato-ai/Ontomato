@@ -2,14 +2,20 @@
   [v-cloak] { display: none; }
   .feedback {
     display: flex;
+    flex: 1 1 auto;
     flex-direction: column;
     gap: var(--spacing-md);
+    height: 100%;
+    min-width: 0;
     min-height: 0;
+    box-sizing: border-box;
+    overflow: hidden;
     padding: var(--spacing-md) var(--page-gutter) calc(var(--page-content-gap) + var(--pane-dock-space, 0px));
     container-type: inline-size;
   }
   .feedback-toolbar {
     display: flex;
+    flex: 0 0 auto;
     flex-wrap: wrap;
     align-items: center;
     gap: var(--spacing-sm);
@@ -37,8 +43,21 @@
     font-size: var(--text-sm);
   }
   .feedback-table-wrap {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
     min-width: 0;
     min-height: 0;
+    overflow: hidden;
+  }
+  .feedback-list-fill {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+  }
+  .feedback-table-wrap .sdk-object-list-table tbody tr:hover .sdk-object-list-actions-fixed,
+  .feedback-table-wrap .sdk-object-list-table tbody tr.chosen .sdk-object-list-actions-fixed {
+    background: var(--sdk-bg-color);
   }
   .feedback-dialog-detail {
     min-width: 0;
@@ -91,7 +110,7 @@
     </p>
 
     <div class="feedback-table-wrap">
-      <projection slot="list" @row-action="onRowAction"></projection>
+      <projection slot="list" class="feedback-list-fill" @row-action="onRowAction"></projection>
     </div>
   </section>
 
