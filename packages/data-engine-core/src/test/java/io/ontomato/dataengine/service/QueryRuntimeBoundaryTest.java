@@ -474,4 +474,83 @@ class QueryRuntimeBoundaryTest {
     when(execution.require("domain-a","V")).thenThrow(new io.ontomato.dataengine.service.identity.UserCredentials.Invalid());
     http.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/ontology/query/overview").header("tk",token).header("X-Ontomato-Run-Id","selected-run")).andExpect(status().isConflict());
   }
+
+  @Test
+  void startupInterruptsRunningQualityJobWithoutContactingUnreachableWorkbenchOrRuntime()
+      throws Exception {
+    var jdbc =
+        new JdbcTemplate(
+            new DriverManagerDataSource(jdbcUrl + "?currentSchema=" + schema, username, password));
+    var tx = new org.springframework.jdbc.datasource.DataSourceTransactionManager(jdbc.getDataSource());
+    var store = new io.ontomato.dataengine.service.agent.OntologyAgentStore(jdbc, tx);
+    store.initialize();
+    var sessions = mock(SessionRegistryService.class);
+    when(sessions.getNodeId()).thenReturn("startup-node");
+    int deadWorkbench;
+    int deadRuntime;
+    try (var ws = new java.net.ServerSocket(0);
+        var rs = new java.net.ServerSocket(0)) {
+      deadWorkbench = ws.getLocalPort();
+      deadRuntime = rs.getLocalPort();
+    }
+    var runtime =
+        new io.ontomato.dataengine.service.agent.AgentRuntimeClient(
+            "http://127.0.0.1:" + deadRuntime, "runtime-token", "http://127.0.0.1:18087");
+    var changes =
+        new io.ontomato.dataengine.service.agent.AgentChannelChanges(
+            store, runtime, "http://127.0.0.1:" + deadWorkbench, "svc-token");
+    var jobs =
+        new QueryJobService(jdbc, sessions, new RuntimeCodeClient(runtime), tx, changes);
+    try {
+      jobs.initialize();
+      String runningId = UUID.randomUUID().toString();
+      String sessionId = UUID.randomUUID().toString();
+      String runId = UUID.randomUUID().toString();
+      String replyRunId = UUID.randomUUID().toString();
+      jdbc.update(
+          "INSERT INTO ontology_agent_sessions(id,user_id,domain_id,agent_id) VALUES(?::uuid,?,?,?::uuid)",
+          sessionId,
+          user.getId(),
+          user.getDomainId(),
+          io.ontomato.dataengine.service.agent.OntologyAgentStore.RETRIEVER);
+      jdbc.update(
+          "INSERT INTO ontology_agent_runs(id,session_id,request,input_hash,open,deadline,external,"
+              + "decision_revision,qc_id,quality_adoption)"
+              + " VALUES(?::uuid,?::uuid,'{}'::jsonb,'h',false,now(),false,0,?::uuid,?::jsonb)",
+          runId,
+          sessionId,
+          runningId,
+          JSONObject.of("replyRunId", replyRunId, "outputIds", List.of()).toJSONString());
+      jdbc.update(
+          "INSERT INTO ontology_query_jobs VALUES(?::uuid,?,?,?,?,?::jsonb,?)",
+          runningId,
+          user.getDomainId(),
+          user.getId(),
+          "quality",
+          "fp",
+          JSONObject.of("id", runningId, "status", "running").toJSONString(),
+          "startup-node");
+
+      assertDoesNotThrow(jobs::initialize);
+      var interrupted = jobs.get(runningId, user, "quality");
+      assertEquals("interrupted", interrupted.getString("status"));
+      assertEquals("JOB_INTERRUPTED", interrupted.getJSONObject("error").getString("code"));
+
+      String cancelId = UUID.randomUUID().toString();
+      jdbc.update(
+          "INSERT INTO ontology_query_jobs VALUES(?::uuid,?,?,?,?,?::jsonb,?)",
+          cancelId,
+          user.getDomainId(),
+          user.getId(),
+          "quality",
+          "fp2",
+          JSONObject.of("id", cancelId, "status", "running").toJSONString(),
+          "startup-node");
+      jdbc.update(
+          "UPDATE ontology_agent_runs SET qc_id=?::uuid WHERE id=?::uuid", cancelId, runId);
+      assertEquals("cancelled", jobs.cancel(cancelId, user, "quality").getString("status"));
+    } finally {
+      jobs.close();
+    }
+  }
 }

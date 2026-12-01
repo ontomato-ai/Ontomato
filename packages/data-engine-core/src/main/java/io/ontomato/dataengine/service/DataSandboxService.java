@@ -304,7 +304,6 @@ public class DataSandboxService {
   @EventListener(ApplicationReadyEvent.class)
   public void recoverInterruptedSandboxes() {
     jdbc.update("UPDATE data_sandboxes SET state='PREPARE_FAILED' WHERE state='PREPARING' AND node_id<>?", nodeId);
-    cleanupExpired();
     cleanupOrphans();
   }
 
