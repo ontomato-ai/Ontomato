@@ -124,6 +124,25 @@ class VectorResourceDaoDeleteTest {
 	}
 
 	@Test
+	void insertEnsureRebuildAndClearRejectAttributeWithPathSegmentsBeforeTouchingDiskOrDb() {
+		io.ontomato.dataengine.bean.VectorResource res = new io.ontomato.dataengine.bean.VectorResource();
+		res.setClassName(className);
+		res.setContent("some text");
+
+		for (String badAttr : new String[] {"p/sub", "p/../../../adapters/evil", "../escape"}) {
+			res.setAttrName(badAttr);
+			java.io.ByteArrayInputStream is = new java.io.ByteArrayInputStream("jar-bytes".getBytes());
+			assertThrows(IllegalArgumentException.class, () -> dao.insert(res, is, "jar", "d1"), "insert:" + badAttr);
+			assertThrows(IllegalArgumentException.class, () -> dao.ensureVectorTable(className, badAttr, "d1"), "ensure:" + badAttr);
+			assertThrows(IllegalArgumentException.class, () -> dao.rebuildIndex(className, badAttr, "d1"), "rebuild:" + badAttr);
+			assertThrows(IllegalArgumentException.class, () -> dao.clear(className, badAttr, "d1"), "clear:" + badAttr);
+		}
+
+		assertFalse(Files.exists(Paths.get("adapters", "evil")));
+		verifyNoInteractions(jdbcTemplate);
+	}
+
+	@Test
 	void emptyContentIsRejectedWithoutCreatingFile() {
 		io.ontomato.dataengine.bean.VectorResource res = new io.ontomato.dataengine.bean.VectorResource();
 		res.setClassName(className);
