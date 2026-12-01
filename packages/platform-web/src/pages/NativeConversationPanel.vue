@@ -38,6 +38,7 @@ const { t, locale, fallbackLocale } = useI18n();
 type PublicPanel = Pick<PanelInstanceView, "refresh" | "applyState" | "invoke"> & {
   direct: PanelInstanceView["direct"]["value"];
   mountId: PanelInstanceView["mountId"]["value"];
+  operations: readonly { id: string }[];
 };
 const host = shallowRef<PublicPanel | null>(null);
 
@@ -52,6 +53,7 @@ function mountedPanel() {
 defineExpose({
   applyState: (patch: Readonly<Record<string, RuntimeJsonValue>>) => mountedPanel().applyState(patch),
   invoke: (id: string, input?: Readonly<Record<string, unknown>>) => mountedPanel().invoke(id, input),
+  operations: computed(() => host.value?.operations ?? []),
   renderAgentPicker() {
     const panel = host.value;
     if (!panel?.direct) return null;

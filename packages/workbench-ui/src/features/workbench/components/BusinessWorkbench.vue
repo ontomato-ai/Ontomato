@@ -250,6 +250,7 @@ const inPanelApplication = computed(() => display.page.value?.featureId === PANE
 const conversationId = ref<string | null>(null);
 const conversationPanelHost = shallowRef<(Pick<PanelInstanceView, "applyState" | "invoke"> & {
   renderAgentPicker?(): VNode | null;
+  operations?: readonly { id: string }[];
 }) | null>(null);
 const ConversationAgentPicker: FunctionalComponent = () => conversationPanelHost.value?.renderAgentPicker?.() ?? null;
 const conversationPanelState = shallowRef<Readonly<Record<string, RuntimeJsonValue>>>({});
@@ -794,10 +795,13 @@ async function openRequestedAgent() {
   if (prompt) {
     if (linkAddress() === address) await clearAgentLinkAddress();
     await nextTick();
-    if (usePanelTarget && await waitForConversationPanel() && (conversationPanelState.value.status == null || conversationPanelState.value.status === "loading")) {
+    const operationsReady = () => ["chat.createSession", "chat.send"]
+      .every(id => conversationPanelHost.value?.operations?.some(operation => operation.id === id));
+    if (usePanelTarget && await waitForConversationPanel()
+        && (conversationPanelState.value.status == null || conversationPanelState.value.status === "loading" || !operationsReady())) {
       await new Promise<void>(resolve => {
-        const stop = watch([conversationPanelState, unmounted], ([state, disposed]) => {
-          if (disposed || stale() || state.status === "ready" || state.status === "forbidden" || state.status === "error") {
+        const stop = watch(() => [conversationPanelState.value, operationsReady(), unmounted.value] as const, ([state, ready, disposed]) => {
+          if (disposed || stale() || ready && (state.status === "ready" || state.status === "forbidden" || state.status === "error")) {
             stop(); resolve();
           }
         });
