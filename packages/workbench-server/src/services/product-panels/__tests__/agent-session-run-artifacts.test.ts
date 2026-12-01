@@ -81,7 +81,7 @@ beforeEach(() => {
       throw new HttpError(404, "Run not found", "NOT_FOUND");
     }
     return { id: run, session_id: run === otherRun ? otherSession : parent, request_seq: 1, retrieval_scope_id: null,
-      governance_record_id: null, input_hash: "fixture", class_names: [], admitted: true, settled: true, created_at: new Date(time) };
+      governance_record_id: null, input_hash: "fixture", class_names: [], admitted: true, settled: true, quality_pending: false, created_at: new Date(time) };
   });
 });
 

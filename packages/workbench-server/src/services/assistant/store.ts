@@ -57,6 +57,8 @@ export interface TurnRow {
   admitted: boolean;
   // The turn's child retrievals have been closed after it ended.
   settled: boolean;
+  // The turn has adopted quality checks whose completion is still being awaited.
+  quality_pending: boolean;
   created_at: Date;
 }
 export interface AgentRow {
@@ -458,6 +460,12 @@ export const assistantStore = {
   async settled(id: string) {
     await db().query(`UPDATE ${table("assistant_turns")} SET settled=true WHERE id=$1`, [id]);
   },
+  async markQualityPending(id: string) {
+    await db().query(`UPDATE ${table("assistant_turns")} SET quality_pending=true WHERE id=$1`, [id]);
+  },
+  async clearQualityPending(id: string) {
+    await db().query(`UPDATE ${table("assistant_turns")} SET quality_pending=false WHERE id=$1 AND quality_pending`, [id]);
+  },
   /** Turns not yet settled, oldest first and after the given position, with the owner needed to finish them. */
   async unsettled(limit: number, after?: { createdAt: Date; id: string }): Promise<(TurnRow & AssistantOwner)[]> {
     return (
@@ -465,6 +473,18 @@ export const assistantStore = {
         `SELECT t.*,s.domain_id AS "domainId",s.owner_id AS "userId" FROM ${table("assistant_turns")} t
          JOIN ${table("assistant_sessions")} s ON s.id=t.session_id
          WHERE NOT t.settled AND ($2::timestamptz IS NULL OR (t.created_at,t.id)>($2,$3::uuid))
+         ORDER BY t.created_at,t.id LIMIT $1`,
+        [limit, after?.createdAt ?? null, after?.id ?? null],
+      )
+    ).rows;
+  },
+  /** Settled turns still awaiting quality check completion, oldest first and after the given position. */
+  async qualityPending(limit: number, after?: { createdAt: Date; id: string }): Promise<(TurnRow & AssistantOwner)[]> {
+    return (
+      await db().query(
+        `SELECT t.*,s.domain_id AS "domainId",s.owner_id AS "userId" FROM ${table("assistant_turns")} t
+         JOIN ${table("assistant_sessions")} s ON s.id=t.session_id
+         WHERE t.settled AND t.quality_pending AND ($2::timestamptz IS NULL OR (t.created_at,t.id)>($2,$3::uuid))
          ORDER BY t.created_at,t.id LIMIT $1`,
         [limit, after?.createdAt ?? null, after?.id ?? null],
       )

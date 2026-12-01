@@ -191,6 +191,7 @@ describe("assistant ontology provenance", () => {
     const reply="parent-run",metric="99999999-9999-4999-8999-999999999999",first="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",second="bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
     vi.spyOn(assistantStore,"turn").mockResolvedValue({retrieval_scope_id:reply} as never);
     vi.spyOn(assistantStore,"settled").mockResolvedValue();
+    const markQualityPending=vi.spyOn(assistantStore,"markQualityPending").mockResolvedValue();
     const text=["Totals: [Metric](outputs/metrics/m.dataset.json) and ![Rows](./outputs/agents/t/a.dataset.json)",
       "Again [Rows](outputs/agents/t/a.dataset.json), also [Other](outputs/agents/t/b.dataset.json).",
       "```\n[Example](outputs/agents/t/example.dataset.json)\n```","[Report](outputs/report.md)"].join("\n\n");
@@ -202,6 +203,7 @@ describe("assistant ontology provenance", () => {
       ? {scopeId:reply,retrievalId:"metric-retrieval",runId:"metric-run",outputId:metric}
       : {scopeId:"dispatch",retrievalId:retrieval,runId:run,outputId:id.endsWith("a.dataset.json")?first:second});
     await assistantService.settleTurn(reply,owner,session);
+    expect(markQualityPending).toHaveBeenCalledWith(reply);
     expect(resolved.mock.calls.map(call=>call[2]).sort()).toEqual(["outputs/agents/t/a.dataset.json","outputs/agents/t/b.dataset.json","outputs/metrics/m.dataset.json"]);
     const admissions=calls.requests.filter(request=>request.path.endsWith("/quality"));
     expect(admissions.map(request=>[request.path,request.options.headers["X-Ontomato-Retrieval-Caller-Id"],request.body])).toEqual([

@@ -43,6 +43,20 @@ it("keeps old references and records new retrieval/governance references only wh
   expect(await assistantStore.governanceWindow(id,{...owner,domainId:"other"})).toBeNull();
 });
 
+it("tracks quality_pending on settled turns and clears it once quality finishes", async () => {
+  const id = randomUUID();
+  const { row } = await assistantStore.reserve(session, id, "Pending quality", owner, []);
+  expect(row.quality_pending).toBe(false);
+  await assistantStore.markQualityPending(id);
+  // Still unsettled: unsettled turn reconciliation owns it until settled=true.
+  expect((await assistantStore.qualityPending(50)).map(t => t.id)).not.toContain(id);
+  await assistantStore.settled(id);
+  expect((await assistantStore.qualityPending(50)).map(t => t.id)).toContain(id);
+  await assistantStore.clearQualityPending(id);
+  expect((await assistantStore.turn(id, owner)).quality_pending).toBe(false);
+  expect((await assistantStore.qualityPending(50)).map(t => t.id)).not.toContain(id);
+});
+
 it("seeds a stable governance preset in both existing and new domains",async()=>{
   await initializeDomainPresetAgents(owner.domainId);
   const first=(await assistantStore.agents(owner.domainId)).find(agent=>agent.kind==="knowledge-governance")!;

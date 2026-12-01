@@ -63,7 +63,9 @@ export async function ensureAssistantSchema(c: QueryableClient) {
   await c.query(`UPDATE ${t("assistant_turns")} SET settled=false WHERE settled IS NULL;
     ALTER TABLE ${t("assistant_turns")} ALTER COLUMN settled SET DEFAULT false, ALTER COLUMN settled SET NOT NULL;
     DROP INDEX IF EXISTS ${t("assistant_turns_unsettled")};
-    CREATE INDEX IF NOT EXISTS assistant_turns_unsettled_order ON ${t("assistant_turns")}(created_at,id) WHERE NOT settled`);
+    CREATE INDEX IF NOT EXISTS assistant_turns_unsettled_order ON ${t("assistant_turns")}(created_at,id) WHERE NOT settled;
+    ALTER TABLE ${t("assistant_turns")} ADD COLUMN IF NOT EXISTS quality_pending boolean NOT NULL DEFAULT false;
+    CREATE INDEX IF NOT EXISTS assistant_turns_quality_pending_order ON ${t("assistant_turns")}(created_at,id) WHERE settled AND quality_pending`);
   for (const name of ["assistant_agents", "ops_diagnosis_settings"]) {
     await c.query(`ALTER TABLE ${t(name)} ADD COLUMN IF NOT EXISTS model_reference_migrated boolean NOT NULL DEFAULT false;
       ALTER TABLE ${t(name)} ALTER COLUMN model_reference_migrated SET DEFAULT true`);

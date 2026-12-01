@@ -73,6 +73,7 @@ const turn: TurnRow = {
   class_names: [],
   admitted: false,
   settled: false,
+  quality_pending: false,
   created_at: new Date(),
 };
 
