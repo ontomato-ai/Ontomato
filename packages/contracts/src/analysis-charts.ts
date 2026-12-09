@@ -1,11 +1,17 @@
 import type { ResultTruncation } from "./query-execution";
 
+export interface ChartMeasure {
+  field: string;
+  name: string;
+}
+
 export interface AnalysisChartPlan {
   chartId: string;
   title: string;
   chartType: string;
   xField?: string;
   yField?: string;
+  yFields?: ChartMeasure[];
   sourceSubQuestion: string;
   reason?: string;
   seriesField?: string;

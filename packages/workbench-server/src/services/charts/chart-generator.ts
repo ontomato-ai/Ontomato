@@ -26,13 +26,19 @@ const chartPlanSchema = z.object({
   reason: z.string().optional(),
   xField: z.string().min(1).optional(),
   yField: z.string().min(1).optional(),
+  yFields: z.array(z.object({ field: z.string().min(1), name: z.string().min(1) })).min(2).optional(),
   seriesField: z.string().min(1).optional(),
   sortBy: z.enum(["xField", "yField", "none"]).default("none"),
   sortOrder: z.enum(["asc", "desc"]).optional(),
   topN: z.number().optional(),
   excludeCategoryValues: z.array(z.union([z.string(), z.number()])).default([]),
   config: z.record(z.unknown()).optional(),
-});
+}).refine(
+  (plan) => !plan.yFields || (
+    (plan.chartType === "bar" || plan.chartType === "line") && !plan.yField && !plan.seriesField
+  ),
+  { path: ["yFields"] },
+);
 type ChartPlan = z.infer<typeof chartPlanSchema>;
 
 export interface ChartDatasetCandidate {
@@ -86,10 +92,11 @@ function isNumeric(value: unknown): boolean {
 
 function fieldValidationError(plan: ChartPlan, data: ChartDatasetCandidate["data"]): string | undefined {
   const fields = new Set(data.flatMap((row) => Object.keys(row)));
-  const boundFields: Array<{ param: "xField" | "yField" | "seriesField"; value: string | undefined }> = [
+  const boundFields = [
     { param: "xField", value: plan.xField },
     { param: "yField", value: plan.yField },
     { param: "seriesField", value: plan.seriesField },
+    ...(plan.yFields ?? []).map(({ field }) => ({ param: "yFields", value: field })),
   ];
   for (const { param, value } of boundFields) {
     if (value && !fields.has(value)) {
@@ -111,16 +118,15 @@ function fieldValidationError(plan: ChartPlan, data: ChartDatasetCandidate["data
     "treemap",
     "sunburst",
   ].includes(plan.chartType);
-  if (requiresAxes && (!plan.xField || !plan.yField)) {
-    const missingField = ([!plan.xField && "xField", !plan.yField && "yField"].filter(Boolean) as string[]).join(", ");
+  if (requiresAxes && (!plan.xField || (!plan.yField && !plan.yFields))) {
+    const missingField = [!plan.xField && "xField", !plan.yField && !plan.yFields && "yField"]
+      .filter(Boolean).join(", ");
     return tApp("queryFixed.274", { chartType: plan.chartType, missingField });
   }
-  if (
-    plan.yField &&
-    plan.chartType !== "heatmap" &&
-    !data.some((row) => isNumeric(row[plan.yField!]))
-  ) {
-    return tApp("queryFixed.275", { yField: plan.yField });
+  if (plan.chartType !== "heatmap") {
+    const numericFields = plan.yFields?.map(({ field }) => field) ?? (plan.yField ? [plan.yField] : []);
+    const invalidField = numericFields.find((field) => !data.some((row) => isNumeric(row[field])));
+    if (invalidField) return tApp("queryFixed.275", { yField: invalidField });
   }
   const missingExclude = plan.excludeCategoryValues.find(
     (value) => !plan.xField || !data.some((row) => row[plan.xField!] === value)
@@ -264,6 +270,7 @@ export async function generateChartsFromCandidates(params: {
               chartType: plan.chartType,
               xField: plan.xField,
               yField: plan.yField,
+              ...(plan.yFields && { yFields: plan.yFields }),
               seriesField: plan.seriesField,
               sortBy: plan.sortBy,
               sortOrder: plan.sortOrder,

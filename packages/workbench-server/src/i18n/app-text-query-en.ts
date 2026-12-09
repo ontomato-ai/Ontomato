@@ -272,7 +272,7 @@ export const appTextQueryEn = {
   "queryFixed.272": "ABC query process:",
   "queryFixed.273": "Field '{field}' bound to {param} does not exist in data (existing fields: {existingFields})",
   "queryFixed.274": "Chart type '{chartType}' requires coordinate axes but is missing {missingField}",
-  "queryFixed.275": "Field '{yField}' bound to yField contains no numeric values in data",
+  "queryFixed.275": "Value field '{yField}' contains no numeric values in data",
   "queryFixed.276": "Value '{value}' in excludeCategoryValues does not appear in xField '{xField}'",
   "queryFixed.277": "Data candidate '{sourceSubQuestion}' was not found or has no data",
   "queryFixed.278": "Visualization skill '{skillId}' is not available",

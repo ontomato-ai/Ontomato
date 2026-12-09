@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
+import { runInNewContext } from "node:vm";
+import { execute as executeEcharts } from "../../../../skills/executable/visualization/echarts/scripts/index.mjs";
 import { configureI18n } from "../../../i18n";
 import { appTextEn } from "../../../i18n/app-text-en";
 import { en, enLocaleMeta } from "../../../i18n/locales/en";
@@ -15,7 +17,7 @@ vi.mock("../../../logging/model-agents", () => ({
   modelAgentName: () => "chartPlanner",
 }));
 
-const response = vi.hoisted(() => ({ empty: false }));
+const response = vi.hoisted(() => ({ empty: false, planOverrides: {} as Record<string, unknown> }));
 
 vi.mock("../../../config/model-factory", () => ({
   createModel: () => ({
@@ -28,6 +30,7 @@ vi.mock("../../../config/model-factory", () => ({
           skillId: "custom-bar-skill",
           xField: "dept",
           yField: "sales",
+          ...response.planOverrides,
         },
       ]),
     }),
@@ -67,13 +70,13 @@ vi.mock("../../../core/skills/registry/manager", () => ({
 
 vi.mock("../../../core/skills/execution/runtime", () => ({
   skillRuntime: {
-    execute: async () => ({
-      html: "<div id='chart'>rendered chart</div>",
-      meta: {
-        title: "Sales By Department",
-        chartType: "bar",
-      },
-    }),
+    execute: async (_domainId: string, _skillId: string, input: Parameters<typeof executeEcharts>[0]) =>
+      input.yFields
+        ? executeEcharts(input)
+        : {
+            html: "<div id='chart'>rendered chart</div>",
+            meta: { title: "Sales By Department", chartType: "bar" },
+          },
   },
 }));
 
@@ -109,6 +112,39 @@ describe("generateChartsFromCandidates", () => {
     expect(result.charts[0].chartType).toBe("bar");
     expect(result.charts[0].html).toBe("<div id='chart'>rendered chart</div>");
     expect(result.diagnostics).toEqual([]);
+  });
+
+  it.each(["line", "bar"])("renders one %s series per selected value column", async (chartType) => {
+    const yFields = [
+      { field: "sales", name: "Current sales" },
+      { field: "prior", name: "Prior sales" },
+    ];
+    response.planOverrides = { chartType, yField: undefined, yFields, sortBy: "yField", sortOrder: "desc" };
+    try {
+      const result = await generateChartsFromCandidates({
+        domainId: "domain-1",
+        userQuestion: "Compare current and prior sales",
+        scopeId: "scope-1",
+        maxCharts: 1,
+        candidates: [{ sourceSubQuestion: "q1", data: [
+          { dept: "Engineering", sales: 100, prior: null },
+          { dept: "Sales", sales: 200, prior: 150 },
+        ] }],
+      });
+      expect(result.diagnostics).toEqual([]);
+      const { html } = result.charts[0];
+      const runtime = html.slice(html.indexOf("function wrapLabel"), html.indexOf("let themeRoot"));
+      const rendered = runInNewContext(runtime + "\nrenderEcharts(data, config, theme)", {
+        theme: { colors: ["#009900", "#990000"] },
+      });
+      expect(rendered.xAxis.data).toEqual(["Sales", "Engineering"]);
+      expect(rendered.series).toMatchObject([
+        { name: "Current sales", type: chartType, data: [200, 100] },
+        { name: "Prior sales", type: chartType, data: [150, null] },
+      ]);
+    } finally {
+      response.planOverrides = {};
+    }
   });
 
   it("diagnoses invalid_plan with missing field and existing fields when yField does not exist in data", async () => {

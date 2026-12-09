@@ -1,5 +1,5 @@
 import type { DataAnalysisResult } from "@ontomato/contracts/skills";
-import type { ChartSortBy, ChartCategoryValue } from "@ontomato/contracts/analysis-charts";
+import type { ChartSortBy, ChartCategoryValue, ChartMeasure } from "@ontomato/contracts/analysis-charts";
 import type { SkillCategoryValue, SkillTypeValue } from "./constants";
 import type { SkillManifest } from "./manifest";
 
@@ -51,6 +51,7 @@ export interface SkillInput {
   valueField?: string;
   xField?: string;
   yField?: string;
+  yFields?: ChartMeasure[];
   seriesField?: string;
   dataRef?: string;
   sortBy?: ChartSortBy;

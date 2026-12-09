@@ -146,7 +146,7 @@ function normalizeTimeText(value) {
   return simplified || value;
 }
 
-function generateBasicChartOption(chartType, title, xField, yField, seriesField, data, theme) {
+function generateBasicChartOption(chartType, title, xField, yField, seriesField, data, theme, yFields) {
   const baseOption = {
     backgroundColor: theme.bgColor,
 
@@ -408,14 +408,16 @@ function generateBasicChartOption(chartType, title, xField, yField, seriesField,
           finalChartType === "bar" ? (barLayout?.axisLabel?.rotate ?? 0) : data.length > 6 ? 25 : 0,
       },
     },
-    series: [
-      {
+    series: (yFields ?? [{ field: yField }]).map(({ field, name }, index) => {
+      const color = yFields ? theme.colors[index % theme.colors.length] : theme.primaryColor;
+      return {
+        name,
         type: finalChartType,
-        data: data.map((d) => d[yField] ?? 0),
+        data: data.map((row) => row[field] ?? (yFields ? null : 0)),
         barMaxWidth: 48,
         smooth: finalChartType === "line",
         itemStyle: {
-          color: createBarGradient(theme.primaryColor),
+          color: yFields && finalChartType === "line" ? color : createBarGradient(color),
 
           borderRadius: [8, 8, 0, 0],
         },
@@ -428,7 +430,7 @@ function generateBasicChartOption(chartType, title, xField, yField, seriesField,
         },
 
         areaStyle:
-          finalChartType === "line"
+          finalChartType === "line" && !yFields
             ? {
                 color: createAreaGradient(theme.primaryColor),
               }
@@ -438,15 +440,15 @@ function generateBasicChartOption(chartType, title, xField, yField, seriesField,
           finalChartType === "line"
             ? {
                 width: 3,
-                color: theme.primaryColor,
+                color,
 
                 shadowBlur: 12,
 
                 shadowColor: theme.shadowColor,
               }
             : undefined,
-      },
-    ],
+      };
+    }),
   };
 }
 
@@ -1111,10 +1113,10 @@ function generateTimelineOption(data, config, theme) {
 }
 
 function renderEcharts(data, config, theme) {
-  const { chartType, title, xField, yField, seriesField, indicators } = config;
+  const { chartType, title, xField, yField, yFields, seriesField, indicators } = config;
   const renderers = {
-    bar: () => generateBasicChartOption("bar", title, xField, yField, seriesField, data, theme),
-    line: () => generateBasicChartOption("line", title, xField, yField, seriesField, data, theme),
+    bar: () => generateBasicChartOption("bar", title, xField, yField, seriesField, data, theme, yFields),
+    line: () => generateBasicChartOption("line", title, xField, yField, seriesField, data, theme, yFields),
     pie: () => generateBasicChartOption("pie", title, xField, yField, seriesField, data, theme),
     donut: () => {
       const option = generateBasicChartOption("pie", title, xField, yField, seriesField, data, theme);
@@ -1291,6 +1293,7 @@ export async function execute(input) {
     chartType,
     xField,
     yField,
+    yFields,
     title,
     seriesField,
     sortBy,
@@ -1310,7 +1313,13 @@ export async function execute(input) {
   if (chartType === "timeline" && (!xField || !input.dateField)) {
     return { html: "<p>Timeline requires xField and dateField</p>", meta: { error: true } };
   }
-  if (!["sankey", "radar", "gauge", "timeline"].includes(chartType) && (!xField || !yField)) {
+  if (yFields && (
+    (chartType !== "line" && chartType !== "bar") || yField || seriesField ||
+    !Array.isArray(yFields) || yFields.length < 2
+  )) {
+    return { html: "<p>Use yFields with line or bar, without yField or seriesField</p>", meta: { error: true } };
+  }
+  if (!["sankey", "radar", "gauge", "timeline"].includes(chartType) && (!xField || (!yField && !yFields))) {
     return {
       html: "<div style='padding:20px;text-align:center;color:#666;'>Missing required parameters: xField, yField</div>",
       meta: { error: true, missingParams: { xField, yField } },
@@ -1400,14 +1409,15 @@ export async function execute(input) {
     processedData = [...data];
   }
 
-  if (
-    !["sankey", "radar", "gauge", "heatmap", "timeline"].includes(chartType) &&
-    !isNumericYField(processedData, yField)
-  ) {
-    return {
-      html: "<div style='padding:20px;text-align:center;color:#666;'>Invalid yField: a numeric measure is required</div>",
-      meta: { error: true, reason: "non_numeric_y_field", yField },
-    };
+  if (!["sankey", "radar", "gauge", "heatmap", "timeline"].includes(chartType)) {
+    const fields = yFields?.map(({ field }) => field) ?? [yField];
+    const invalidIndex = fields.findIndex((field) => !isNumericYField(processedData, field));
+    if (invalidIndex !== -1) {
+      return {
+        html: "<div style='padding:20px;text-align:center;color:#666;'>Each value field must be a numeric measure</div>",
+        meta: { error: true, reason: "non_numeric_y_field", yField: fields[invalidIndex] },
+      };
+    }
   }
 
   if (isArrayData && !["sankey", "radar", "gauge"].includes(chartType)) {
@@ -1429,11 +1439,12 @@ export async function execute(input) {
       excludedCategoryValues = [...matchedValueSet];
     }
 
-    if (sortBy === "yField" && yField) {
+    const sortField = yFields?.[0].field ?? yField;
+    if (sortBy === "yField" && sortField) {
       processedData.sort((a, b) =>
         sortOrder === "asc"
-          ? (a[yField] || 0) - (b[yField] || 0)
-          : (b[yField] || 0) - (a[yField] || 0)
+          ? (a[sortField] || 0) - (b[sortField] || 0)
+          : (b[sortField] || 0) - (a[sortField] || 0)
       );
     }
     if (sortBy === "xField" && xField) {
@@ -1472,7 +1483,7 @@ export async function execute(input) {
     }
   }
 
-  const config = { chartType, title, xField, yField, seriesField, indicators, dateField: input.dateField, descriptionField: input.descriptionField, showTitle: input.showTitle, locale: input.locale };
+  const config = { chartType, title, xField, yField, yFields, seriesField, indicators, dateField: input.dateField, descriptionField: input.descriptionField, showTitle: input.showTitle, locale: input.locale };
 
   const html = generateHTML(processedData, config);
 
