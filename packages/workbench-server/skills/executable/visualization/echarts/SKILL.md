@@ -27,9 +27,10 @@ When calling this skill, the following configuration parameters must be provided
 | data        | Yes  | Data array, each row is an object             |
 | chartType   | Yes  | Chart type, see the supported list below             |
 | xField      | Yes  | Category/dimension field name, chosen from the data fields    |
-| yField      | Yes  | Numeric field name, chosen from the data fields         |
+| yField      | For a single value column | Numeric field name, chosen from the data fields |
+| yFields     | For multiple value columns in line or bar | Array of `{ "field": "column_name", "name": "Legend label" }` entries, one per series |
 | title       | Yes  | Chart title, concisely and accurately describing the data content       |
-| seriesField | No   | Series grouping field, used for multi-series charts         |
+| seriesField | No   | Category column whose values split a single `yField` into series |
 | sortBy      | No   | Sort field: xField (by dimension), yField (by value), or none |
 | sortOrder   | No   | Sort order: asc (ascending) or desc (descending) |
 | topN        | No   | Limit the displayed count, used when the data volume is large         |
@@ -76,8 +77,8 @@ Select the chart type based on data characteristics and user intent:
 
 | User intent   | Data characteristics                            | Recommended chart         | Description                        |
 | ---------- | ----------------------------------- | ---------------- | --------------------------- |
-| Comparison analysis   | one categorical field + one numeric field         | bar              | bar chart, category comparison            |
-| Trend analysis   | one time field + one numeric field         | line/area        | line/area chart, showing change trend |
+| Comparison analysis   | one categorical field + one or more comparable numeric fields | bar | category comparison, with grouped bars for multiple numeric fields |
+| Trend analysis   | one time field + one or more comparable numeric fields | line/area | time trend, use line for multiple numeric fields |
 | Proportion analysis   | one categorical field + one numeric field, categories ≤8 | pie              | pie chart, showing proportion distribution          |
 | Proportion analysis   | one categorical field + one numeric field, categories >8 | bar              | bar chart is clearer when categories are too many    |
 | Multi-dimension comparison | multiple numeric fields                        | radar            | radar chart, multi-dimension comparison          |
@@ -98,7 +99,8 @@ Select the chart type based on data characteristics and user intent:
 
 - Must select a numeric field
 - Select the core numeric metric the user cares about
-- If there are multiple numeric fields, select the one mentioned in the question or the most important one
+- When a line or bar chart compares metrics stored in separate numeric columns, select each requested column in `yFields`. Use its exact field name and give it a readable legend name in the requested language. Omit `yField` and `seriesField` in that case.
+- When the data has one numeric column and a category column identifies the series (such as region or period type), use `yField` for the numbers and `seriesField` for the category.
 - **Must use field names that actually exist in the data; do not guess or use generic names**
 
 **Common field naming conventions (for recognizing field semantics):**
@@ -136,6 +138,7 @@ Select the chart type based on data characteristics and user intent:
 
 - When the data volume is large (>15 rows), recommend sorting by yField in descending order and taking the top 10 rows
 - Settings: sortBy="yField", sortOrder="desc", topN=10
+- With `yFields`, sorting by `yField` uses the first listed measure.
 - Purpose: highlight key data and avoid chart crowding
 
 **topN rules:**
@@ -243,7 +246,27 @@ Recommended configuration:
 }
 ```
 
-#### Example 3: proportion analysis
+#### Example 3: monthly revenue, cost, and profit
+
+Each row contains `month`, `revenue`, `cost`, and `profit`.
+
+```json
+{
+  "chartType": "line",
+  "title": "Monthly revenue, cost, and profit",
+  "xField": "month",
+  "yFields": [
+    { "field": "revenue", "name": "Revenue" },
+    { "field": "cost", "name": "Cost" },
+    { "field": "profit", "name": "Profit" }
+  ],
+  "sortBy": "xField",
+  "sortOrder": "asc",
+  "excludeCategoryValues": []
+}
+```
+
+#### Example 4: proportion analysis
 
 User question: product category proportion
 Data: [{product category: "electronics", proportion: 35}, {product category: "clothing", proportion: 25}, ...], 5 rows total

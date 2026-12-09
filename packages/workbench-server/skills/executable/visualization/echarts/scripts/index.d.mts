@@ -1,5 +1,5 @@
-import type { ChartSortBy, ChartCategoryValue } from "../../../../../contracts/analysis-charts";
-import type { SkillOutput } from "../../../../../contracts/skills";
+import type { ChartSortBy, ChartCategoryValue, ChartMeasure } from "@ontomato/contracts/analysis-charts";
+import type { SkillOutput } from "@ontomato/contracts/skills";
 
 /** Input fields read by the `execute` of `scripts/index.mjs`. */
 export interface EchartsSkillInput {
@@ -10,6 +10,7 @@ export interface EchartsSkillInput {
   locale?: string;
   xField?: string;
   yField?: string;
+  yFields?: ChartMeasure[];
   seriesField?: string;
   dateField?: string;
   descriptionField?: string;
